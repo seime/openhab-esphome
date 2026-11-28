@@ -64,6 +64,7 @@ abstract class AbstractESPHomeHandlerTest {
     protected ESPHomeSerialPortProvider serialPortProvider;
 
     protected ESPHomeHandler handler;
+    protected final BindingConfiguration bindingConfiguration = new BindingConfiguration();
     protected ThingImpl thing;
     protected MonitoredCompositeExecutorService executor;
     protected ExecutorService packetProcessorExecutor;
@@ -79,9 +80,9 @@ abstract class AbstractESPHomeHandlerTest {
         FirmwareUpgradeService firmwareUpgradeService = Mockito.mock(FirmwareUpgradeService.class);
 
         handler = new ESPHomeHandler(thing, new ConnectionSelector(), channelTypeProvider, stateDescriptionProvider,
-                eventSubscriber, executor, new KeySequentialExecutor(packetProcessorExecutor), eventPublisher, null,
-                null, bundleContext, versionService, firmwareUpgradeService, mdnsHostnameResolver, audioHTTPServer,
-                networkAddressService, managedThingProvider, serialPortProvider);
+                eventSubscriber, executor, new KeySequentialExecutor(packetProcessorExecutor), eventPublisher,
+                bindingConfiguration, bundleContext, versionService, firmwareUpgradeService, mdnsHostnameResolver,
+                audioHTTPServer, networkAddressService, managedThingProvider, serialPortProvider);
 
         setField("config", new ESPHomeConfiguration());
         setField("frameHelper", frameHelper);

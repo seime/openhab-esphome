@@ -44,6 +44,7 @@ import io.esphome.api.MediaPlayerFormatPurpose;
 import io.esphome.api.MediaPlayerStateResponse;
 import io.esphome.api.VoiceAssistantAudio;
 import io.esphome.api.VoiceAssistantRequest;
+import no.seime.openhab.binding.esphome.internal.BindingConfiguration;
 import no.seime.openhab.binding.esphome.internal.handler.ESPHomeHandler;
 import no.seime.openhab.binding.esphome.internal.handler.ExponentialBackoff;
 
@@ -65,7 +66,7 @@ public class DeviceAudioManager {
     private final BundleContext bundleContext;
     private final AudioHTTPServer audioHTTPServer;
     private final NetworkAddressService networkAddressService;
-    private final @Nullable String bindingPropertyAudioBaseUrl;
+    private final BindingConfiguration bindingConfiguration;
     private final BooleanSupplier voiceDialogEnabled;
     private final Consumer<Runnable> runIfConnected;
 
@@ -88,13 +89,13 @@ public class DeviceAudioManager {
      *            and interrogated
      */
     public DeviceAudioManager(ESPHomeHandler handler, BundleContext bundleContext, AudioHTTPServer audioHTTPServer,
-            NetworkAddressService networkAddressService, @Nullable String bindingPropertyAudioBaseUrl,
+            NetworkAddressService networkAddressService, BindingConfiguration bindingConfiguration,
             BooleanSupplier voiceDialogEnabled, Consumer<Runnable> runIfConnected) {
         this.handler = handler;
         this.bundleContext = bundleContext;
         this.audioHTTPServer = audioHTTPServer;
         this.networkAddressService = networkAddressService;
-        this.bindingPropertyAudioBaseUrl = bindingPropertyAudioBaseUrl;
+        this.bindingConfiguration = bindingConfiguration;
         this.voiceDialogEnabled = voiceDialogEnabled;
         this.runIfConnected = runIfConnected;
     }
@@ -360,7 +361,7 @@ public class DeviceAudioManager {
     }
 
     private @Nullable String resolveAudioSinkBaseUrl() {
-        String configuredBaseUrl = bindingPropertyAudioBaseUrl;
+        String configuredBaseUrl = bindingConfiguration.getAudioBaseUrl();
         if (StringUtils.isNotBlank(configuredBaseUrl)) {
             return configuredBaseUrl.trim();
         }

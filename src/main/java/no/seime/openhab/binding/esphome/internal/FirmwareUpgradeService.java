@@ -12,17 +12,20 @@ public class FirmwareUpgradeService {
 
     private final Logger logger = LoggerFactory.getLogger(FirmwareUpgradeService.class);
 
-    private String bindingPropertyEspHomeExecutable;
-    private String bindingPropertyEspHomeUpgradeExecutable;
+    private final BindingConfiguration bindingConfiguration;
+
+    public FirmwareUpgradeService(BindingConfiguration bindingConfiguration) {
+        this.bindingConfiguration = bindingConfiguration;
+    }
 
     public @Nullable String getInstalledVersion() {
-        if (bindingPropertyEspHomeExecutable == null) {
+        String esphomeExecutable = bindingConfiguration.getEsphomeExecutable();
+        if (esphomeExecutable == null) {
             return null;
         }
 
         try {
-            Process process = new ProcessBuilder(bindingPropertyEspHomeExecutable, "version").redirectErrorStream(true)
-                    .start();
+            Process process = new ProcessBuilder(esphomeExecutable, "version").redirectErrorStream(true).start();
             try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
                 String line;
                 while ((line = reader.readLine()) != null) {
@@ -41,13 +44,13 @@ public class FirmwareUpgradeService {
     }
 
     public synchronized boolean upgradeLocalInstallation() {
-        if (bindingPropertyEspHomeUpgradeExecutable == null) {
+        String esphomeUpgradeExecutable = bindingConfiguration.getEsphomeUpgradeExecutable();
+        if (esphomeUpgradeExecutable == null) {
             logger.warn("No esphome upgrade executable configured");
             return false;
         }
         try {
-            Process process = new ProcessBuilder(bindingPropertyEspHomeUpgradeExecutable).redirectErrorStream(true)
-                    .start();
+            Process process = new ProcessBuilder(esphomeUpgradeExecutable).redirectErrorStream(true).start();
             try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
                 String line;
                 while ((line = reader.readLine()) != null) {
@@ -70,12 +73,13 @@ public class FirmwareUpgradeService {
     }
 
     public boolean upgradeDevice(String configFilePath) {
-        if (bindingPropertyEspHomeExecutable == null) {
+        String esphomeExecutable = bindingConfiguration.getEsphomeExecutable();
+        if (esphomeExecutable == null) {
             logger.warn("No esphome executable configured");
             return false;
         }
         try {
-            Process process = new ProcessBuilder(bindingPropertyEspHomeExecutable, "run", configFilePath, "--no-logs")
+            Process process = new ProcessBuilder(esphomeExecutable, "run", configFilePath, "--no-logs")
                     .redirectErrorStream(true).start();
             try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
                 String line;
@@ -102,13 +106,5 @@ public class FirmwareUpgradeService {
             Thread.currentThread().interrupt();
         }
         return false;
-    }
-
-    public void setBindingPropertyEspHomeExecutable(@Nullable String bindingPropertyEspHomeExecutable) {
-        this.bindingPropertyEspHomeExecutable = bindingPropertyEspHomeExecutable;
-    }
-
-    public void setBindingPropertyEspHomeUpgradeExecutable(@Nullable String bindingPropertyEspHomeUpgradeExecutable) {
-        this.bindingPropertyEspHomeUpgradeExecutable = bindingPropertyEspHomeUpgradeExecutable;
     }
 }

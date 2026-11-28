@@ -113,9 +113,9 @@ public abstract class AbstractESPHomeDeviceTest {
         serialPortProvider = new ESPHomeSerialPortProvider();
 
         thingHandler = new ESPHomeHandler(thing, selector, channelTypeProvider, stateDescriptionProvider,
-                eventSubscriber, executor, new KeySequentialExecutor(executor), eventPublisher, null, null,
-                bundleContext, versionService, firmwareUpgradeService, mdnsHostnameResolver, audioHTTPServer,
-                networkAddressService, managedThingProvider, serialPortProvider);
+                eventSubscriber, executor, new KeySequentialExecutor(executor), eventPublisher,
+                new BindingConfiguration(), bundleContext, versionService, firmwareUpgradeService, mdnsHostnameResolver,
+                audioHTTPServer, networkAddressService, managedThingProvider, serialPortProvider);
         thingHandlerCallback = Mockito.mock(ThingHandlerCallback.class);
         thingHandler.setCallback(thingHandlerCallback);
 

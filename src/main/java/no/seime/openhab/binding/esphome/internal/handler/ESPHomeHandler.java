@@ -69,7 +69,8 @@ import no.seime.openhab.binding.esphome.internal.serial.ESPHomeSerialPortProvide
  * @author Arne Seime - Initial contribution
  */
 @NonNullByDefault
-public class ESPHomeHandler extends BaseThingHandler implements CommunicationListener, ESPHomeVersionListener {
+public class ESPHomeHandler extends BaseThingHandler
+        implements CommunicationListener, ESPHomeVersionListener, BindingConfiguration.Listener {
 
     private static final int API_VERSION_MAJOR = 1;
     private static final int API_VERSION_MINOR = 14;
@@ -94,8 +95,7 @@ public class ESPHomeHandler extends BaseThingHandler implements CommunicationLis
     private final MonitoredCompositeExecutorService executorService;
     private final KeySequentialExecutor packetProcessor;
     private final HomeAssistantBridge homeAssistantBridge;
-    @Nullable
-    private final String bindingPropertyDefaultEncryptionKey;
+    private final BindingConfiguration bindingConfiguration;
     private final BundleContext bundleContext;
     private final ESPHomeVersionService versionService;
     private final FirmwareUpgradeService firmwareUpgradeService;
@@ -147,11 +147,11 @@ public class ESPHomeHandler extends BaseThingHandler implements CommunicationLis
             ESPChannelTypeProvider dynamicChannelTypeProvider, ESPStateDescriptionProvider stateDescriptionProvider,
             ESPHomeEventSubscriber eventSubscriber, MonitoredCompositeExecutorService executorService,
             KeySequentialExecutor packetProcessor, EventPublisher eventPublisher,
-            @Nullable String bindingPropertyDefaultEncryptionKey, @Nullable String bindingPropertyAudioBaseUrl,
-            BundleContext bundleContext, ESPHomeVersionService versionService,
-            FirmwareUpgradeService firmwareUpgradeService, ESPHomeMDNSHostnameResolver mdnsHostnameResolver,
-            AudioHTTPServer audioHTTPServer, NetworkAddressService networkAddressService,
-            @Nullable ManagedThingProvider managedThingProvider, ESPHomeSerialPortProvider serialPortProvider) {
+            BindingConfiguration bindingConfiguration, BundleContext bundleContext,
+            ESPHomeVersionService versionService, FirmwareUpgradeService firmwareUpgradeService,
+            ESPHomeMDNSHostnameResolver mdnsHostnameResolver, AudioHTTPServer audioHTTPServer,
+            NetworkAddressService networkAddressService, @Nullable ManagedThingProvider managedThingProvider,
+            ESPHomeSerialPortProvider serialPortProvider) {
         super(thing);
         this.managedThingProvider = managedThingProvider;
         this.connectionSelector = connectionSelector;
@@ -162,14 +162,14 @@ public class ESPHomeHandler extends BaseThingHandler implements CommunicationLis
         this.executorService = executorService;
         this.packetProcessor = packetProcessor;
         this.homeAssistantBridge = new HomeAssistantBridge(this, eventPublisher, eventSubscriber);
-        this.bindingPropertyDefaultEncryptionKey = bindingPropertyDefaultEncryptionKey;
+        this.bindingConfiguration = bindingConfiguration;
         this.bundleContext = bundleContext;
         this.versionService = versionService;
         this.firmwareUpgradeService = firmwareUpgradeService;
         this.connectionTargetResolver = new ConnectionTargetResolver(mdnsHostnameResolver);
         this.serialPortProvider = serialPortProvider;
         this.audioManager = new DeviceAudioManager(this, bundleContext, audioHTTPServer, networkAddressService,
-                bindingPropertyAudioBaseUrl, () -> config != null && config.voiceDialog, this::runIfConnected);
+                bindingConfiguration, () -> config != null && config.voiceDialog, this::runIfConnected);
 
         this.entityMessageHandlers = new EntityMessageHandlers(this);
         registerControlMessageHandlers();
@@ -189,6 +189,7 @@ public class ESPHomeHandler extends BaseThingHandler implements CommunicationLis
         }
 
         versionService.addListener(this);
+        bindingConfiguration.addListener(this);
 
         if (config.deepSleep) {
             if (config.deepSleepAssumeOnline) {
@@ -215,6 +216,7 @@ public class ESPHomeHandler extends BaseThingHandler implements CommunicationLis
             disposed = true;
             connectionGeneration++;
             versionService.removeListener(this);
+            bindingConfiguration.removeListener(this);
             eventSubscriber.removeEventSubscriptions(this);
             stateDescriptionProvider.removeDescriptionsForThing(thing.getUID());
             setUndefToAllChannels();
@@ -262,6 +264,12 @@ public class ESPHomeHandler extends BaseThingHandler implements CommunicationLis
         super.handleRemoval();
     }
 
+    @Override
+    public void onBindingConfigurationChanged() {
+        // a changed audio base URL may allow or prevent registering audio sinks; refresh off the configuration thread
+        executorService.execute(() -> runIfConnected(this::refreshAudioServices));
+    }
+
     private void refreshAudioServices() {
         audioManager.refresh(interrogated && !disposed && connectionState == ConnectionState.CONNECTED);
     }
@@ -306,7 +314,7 @@ public class ESPHomeHandler extends BaseThingHandler implements CommunicationLis
                 provisioningKeyPending = false;
                 String encryptionKey = config.encryptionKey;
                 if (StringUtils.isBlank(encryptionKey)) {
-                    encryptionKey = StringUtils.defaultString(bindingPropertyDefaultEncryptionKey);
+                    encryptionKey = StringUtils.defaultString(bindingConfiguration.getDefaultEncryptionKey());
                 }
                 if (StringUtils.isBlank(encryptionKey)) {
                     if (managedThingProvider == null || managedThingProvider.get(thing.getUID()) == null) {

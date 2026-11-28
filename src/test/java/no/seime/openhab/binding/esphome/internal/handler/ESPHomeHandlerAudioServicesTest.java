@@ -1,5 +1,6 @@
 package no.seime.openhab.binding.esphome.internal.handler;
 
+import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -26,6 +27,7 @@ import java.time.Duration;
 import java.util.Arrays;
 import java.util.Dictionary;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
@@ -92,6 +94,7 @@ import io.esphome.api.VoiceAssistantEventResponse;
 import io.esphome.api.VoiceAssistantRequest;
 import io.esphome.api.VoiceAssistantRequestFlag;
 import io.esphome.api.VoiceAssistantResponse;
+import no.seime.openhab.binding.esphome.internal.BindingConfiguration;
 import no.seime.openhab.binding.esphome.internal.BindingConstants;
 import no.seime.openhab.binding.esphome.internal.ESPHomeConfiguration;
 import no.seime.openhab.binding.esphome.internal.ESPHomeVersionService;
@@ -160,6 +163,7 @@ class ESPHomeHandlerAudioServicesTest {
     private ESPHomeSerialPortProvider serialPortProvider;
 
     private ESPHomeHandler handler;
+    private final BindingConfiguration bindingConfiguration = new BindingConfiguration();
     private MonitoredCompositeExecutorService executor;
     private ExecutorService packetProcessorExecutor;
 
@@ -178,7 +182,7 @@ class ESPHomeHandlerAudioServicesTest {
 
         handler = new ESPHomeHandler(new ThingImpl(BindingConstants.THING_TYPE_DEVICE, "device"),
                 new ConnectionSelector(), channelTypeProvider, stateDescriptionProvider, eventSubscriber, executor,
-                new KeySequentialExecutor(packetProcessorExecutor), eventPublisher, null, null, bundleContext,
+                new KeySequentialExecutor(packetProcessorExecutor), eventPublisher, bindingConfiguration, bundleContext,
                 versionService, firmwareUpgradeService, mdnsHostnameResolver, audioHTTPServer, networkAddressService,
                 null, serialPortProvider);
         handler.setCallback(callback);
@@ -1224,7 +1228,7 @@ class ESPHomeHandlerAudioServicesTest {
 
     @Test
     void resolvesAudioSinkBaseUrlFromBindingConfiguration() throws Exception {
-        setAudioManagerField("bindingPropertyAudioBaseUrl", "https://custom-openhab.example.com/");
+        bindingConfiguration.update(Map.of("audioBaseUrl", "https://custom-openhab.example.com/"));
 
         ArgumentCaptor<AudioSink> sinkCaptor = ArgumentCaptor.forClass(AudioSink.class);
         when(bundleContext.registerService(eq(AudioSink.class), sinkCaptor.capture(), any(Dictionary.class)))
@@ -1257,7 +1261,7 @@ class ESPHomeHandlerAudioServicesTest {
 
     @Test
     void fallsBackToPrimaryIpv4WhenNoBindingAudioBaseUrlConfigured() throws Exception {
-        setAudioManagerField("bindingPropertyAudioBaseUrl", null);
+        bindingConfiguration.update(Map.of());
 
         ArgumentCaptor<AudioSink> sinkCaptor = ArgumentCaptor.forClass(AudioSink.class);
         when(bundleContext.registerService(eq(AudioSink.class), sinkCaptor.capture(), any(Dictionary.class)))
@@ -1275,12 +1279,33 @@ class ESPHomeHandlerAudioServicesTest {
     }
 
     @Test
+    void registersAudioSinkOnceBindingAudioBaseUrlIsConfigured() throws Exception {
+        when(networkAddressService.getPrimaryIpv4HostAddress()).thenReturn(null);
+        when(bundleContext.registerService(eq(AudioSink.class), any(AudioSink.class), any(Dictionary.class)))
+                .thenReturn(audioSinkRegistration);
+        // initialize() subscribes the handler, but connecting is not part of this test
+        bindingConfiguration.addListener(handler);
+
+        invokeHandleConnected(ListEntitiesMediaPlayerResponse.newBuilder().setKey(11).setObjectId("speaker_one")
+                .setName("Speaker One")
+                .addSupportedFormats(MediaPlayerSupportedFormat.newBuilder().setFormat("MP3").build()).build());
+        invokeHandleConnected(ListEntitiesDoneResponse.getDefaultInstance());
+        verify(bundleContext, never()).registerService(eq(AudioSink.class), any(AudioSink.class),
+                any(Dictionary.class));
+
+        bindingConfiguration.update(Map.of("audioBaseUrl", "https://proxy.example.com"));
+
+        verify(bundleContext, timeout(2000)).registerService(eq(AudioSink.class), any(AudioSink.class),
+                any(Dictionary.class));
+    }
+
+    @Test
     void registersAudioSinkEvenIfPrimaryIpv4IsNullWhenBindingAudioBaseUrlIsConfigured() throws Exception {
         when(networkAddressService.getPrimaryIpv4HostAddress()).thenReturn(null);
         when(bundleContext.registerService(eq(AudioSink.class), any(AudioSink.class), any(Dictionary.class)))
                 .thenReturn(audioSinkRegistration);
 
-        setAudioManagerField("bindingPropertyAudioBaseUrl", "https://proxy.example.com");
+        bindingConfiguration.update(Map.of("audioBaseUrl", "https://proxy.example.com"));
 
         invokeHandleConnected(ListEntitiesMediaPlayerResponse.newBuilder().setKey(11).setObjectId("speaker_one")
                 .setName("Speaker One")
@@ -1291,8 +1316,10 @@ class ESPHomeHandlerAudioServicesTest {
     }
 
     @Test
-    void updatesBaseUrlOnExistingAudioSinkWhenRefreshed() throws Exception {
-        setAudioManagerField("bindingPropertyAudioBaseUrl", "https://initial-url.com");
+    void updatesBaseUrlOnExistingAudioSinkWhenBindingConfigurationChanges() throws Exception {
+        // initialize() subscribes the handler, but connecting is not part of this test
+        bindingConfiguration.addListener(handler);
+        bindingConfiguration.update(Map.of("audioBaseUrl", "https://initial-url.com"));
 
         ArgumentCaptor<AudioSink> sinkCaptor = ArgumentCaptor.forClass(AudioSink.class);
         when(bundleContext.registerService(eq(AudioSink.class), sinkCaptor.capture(), any(Dictionary.class)))
@@ -1306,11 +1333,10 @@ class ESPHomeHandlerAudioServicesTest {
         AudioSink sink = sinkCaptor.getValue();
         assertEquals("https://initial-url.com", ((ESPHomeAudioSink) sink).getBaseUrl());
 
-        // Update binding property and refresh
-        setAudioManagerField("bindingPropertyAudioBaseUrl", "https://updated-url.com///");
-        invokeAudioManagerMethod("refreshAudioSink");
+        bindingConfiguration.update(Map.of("audioBaseUrl", "https://updated-url.com///"));
 
-        assertEquals("https://updated-url.com", ((ESPHomeAudioSink) sink).getBaseUrl());
+        await().atMost(Duration.ofSeconds(2))
+                .untilAsserted(() -> assertEquals("https://updated-url.com", ((ESPHomeAudioSink) sink).getBaseUrl()));
     }
 
     @Test
