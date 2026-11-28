@@ -1,5 +1,6 @@
 package no.seime.openhab.binding.esphome.internal.bluetooth;
 
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
@@ -9,7 +10,9 @@ import org.eclipse.jdt.annotation.NonNull;
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.binding.bluetooth.AbstractBluetoothBridgeHandler;
+import org.openhab.binding.bluetooth.BaseBluetoothDevice;
 import org.openhab.binding.bluetooth.BluetoothAddress;
+import org.openhab.binding.bluetooth.BluetoothCompanyIdentifiers;
 import org.openhab.core.thing.*;
 import org.openhab.core.types.Command;
 import org.slf4j.Logger;
@@ -27,6 +30,7 @@ import com.neovisionaries.bluetooth.ble.advertising.LocalName;
 import io.esphome.api.*;
 import no.seime.openhab.binding.esphome.internal.BindingConstants;
 import no.seime.openhab.binding.esphome.internal.MonitoredCompositeExecutorService;
+import no.seime.openhab.binding.esphome.internal.bluetooth.BluetoothConnectionHistory.EventType;
 import no.seime.openhab.binding.esphome.internal.handler.ESPHomeHandler;
 
 @NonNullByDefault
@@ -79,6 +83,16 @@ public class ESPHomeBluetoothProxyHandler extends AbstractBluetoothBridgeHandler
     private final Map<ThingUID, ConnectionSlots> connectionSlots = new ConcurrentHashMap<>();
 
     /**
+     * Devices shown on the status page: heard within this time, or with a connection event within
+     * {@link #HISTORY_WINDOW}.
+     */
+    static final Duration STATUS_SIGHTING_WINDOW = Duration.ofMinutes(10);
+    static final Duration HISTORY_WINDOW = Duration.ofHours(24);
+
+    private final BluetoothConnectionHistory connectionHistory;
+    private Clock clock = Clock.systemUTC();
+
+    /**
      * Devices currently locked to a specific ESPHome proxy handler. Keyed by BLE address (as long) for
      * O(1) routing of incoming GATT responses.
      */
@@ -99,6 +113,7 @@ public class ESPHomeBluetoothProxyHandler extends AbstractBluetoothBridgeHandler
         super(bridge);
         this.thingRegistry = thingRegistry;
         this.executor = executor;
+        this.connectionHistory = new BluetoothConnectionHistory();
 
         // Deprecated
         CacheLoader<Long, Optional<BluetoothLEAdvertisementResponse>> deprecatedLoader = new CacheLoader<>() {
@@ -247,8 +262,8 @@ public class ESPHomeBluetoothProxyHandler extends AbstractBluetoothBridgeHandler
         } else if (message instanceof BluetoothConnectionsFreeResponse rsp) {
             logger.debug("[{}] {} of {} BLE connections free on ESP", handler.getThing().getUID(), rsp.getFree(),
                     rsp.getLimit());
-            connectionSlots.put(handler.getThing().getUID(),
-                    new ConnectionSlots(rsp.getFree(), rsp.getLimit(), Instant.now()));
+            connectionSlots.put(handler.getThing().getUID(), new ConnectionSlots(rsp.getFree(), rsp.getLimit(),
+                    clock.instant(), rsp.getAllocatedList().stream().filter(a -> a != 0).toList()));
         } else if (message instanceof BluetoothScannerStateResponse rsp) {
             logger.debug("Received BluetoothScannerStateResponse from {} with status {}, currently ignored",
                     handler.getThing().getUID(), rsp.getState());
@@ -377,7 +392,7 @@ public class ESPHomeBluetoothProxyHandler extends AbstractBluetoothBridgeHandler
         if (deviceAndRSSIS == null || deviceAndRSSIS.isEmpty()) {
             return List.of();
         }
-        Instant now = Instant.now();
+        Instant now = clock.instant();
         List<DeviceAndRSSI> sightings = new ArrayList<>(deviceAndRSSIS);
         List<DeviceAndRSSI> recent = sightings.stream()
                 .filter(e -> Duration.between(e.lastSeen(), now).compareTo(MAX_RSSI_AGE) <= 0).toList();
@@ -422,7 +437,8 @@ public class ESPHomeBluetoothProxyHandler extends AbstractBluetoothBridgeHandler
      */
     public void reserveConnectionSlot(ESPHomeHandler handler) {
         connectionSlots.computeIfPresent(handler.getThing().getUID(),
-                (uid, slots) -> slots.free() > 0 ? new ConnectionSlots(slots.free() - 1, slots.limit(), Instant.now())
+                (uid, slots) -> slots.free() > 0
+                        ? new ConnectionSlots(slots.free() - 1, slots.limit(), clock.instant(), slots.allocated())
                         : slots);
     }
 
@@ -432,8 +448,8 @@ public class ESPHomeBluetoothProxyHandler extends AbstractBluetoothBridgeHandler
      * @param handler the ESPHome device
      */
     public void markNoFreeConnectionSlot(ESPHomeHandler handler) {
-        connectionSlots.compute(handler.getThing().getUID(),
-                (uid, slots) -> new ConnectionSlots(0, slots == null ? 0 : slots.limit(), Instant.now()));
+        connectionSlots.compute(handler.getThing().getUID(), (uid, slots) -> new ConnectionSlots(0,
+                slots == null ? 0 : slots.limit(), clock.instant(), slots == null ? List.of() : slots.allocated()));
     }
 
     void updateDeviceLocation(long address, int rssi, ESPHomeHandler handler) {
@@ -441,7 +457,7 @@ public class ESPHomeBluetoothProxyHandler extends AbstractBluetoothBridgeHandler
                 k -> new ConcurrentSkipListSet<>());
         deviceAndRSSIS.removeIf(e -> e.device.equals(handler.getThing().getUID())); // Remove previous entry for this
         // esphome device
-        deviceAndRSSIS.add(new DeviceAndRSSI(handler.getThing().getUID(), rssi, Instant.now()));
+        deviceAndRSSIS.add(new DeviceAndRSSI(handler.getThing().getUID(), rssi, clock.instant()));
     }
 
     private boolean equalsExceptRssi(BluetoothLEAdvertisementResponse rsp1, BluetoothLEAdvertisementResponse rsp2) {
@@ -485,6 +501,115 @@ public class ESPHomeBluetoothProxyHandler extends AbstractBluetoothBridgeHandler
         deviceToHandler.remove(address);
     }
 
+    void setClock(Clock clock) {
+        this.clock = clock;
+    }
+
+    /**
+     * Records a connection event of a device behind this proxy for the status page.
+     *
+     * @param address device MAC address
+     * @param esp the ESPHome device involved, or {@code null}
+     * @param type event type
+     * @param detail extra information, or {@code null}
+     */
+    public void recordConnectionEvent(String address, @Nullable ESPHomeHandler esp, EventType type,
+            @Nullable String detail) {
+        connectionHistory.record(address, esp == null ? null : esp.getThing().getUID().getAsString(), type, detail);
+    }
+
+    /**
+     * Builds the status page view of this proxy: ESPs with their connection slots, recently seen or connected
+     * devices with their signal strength per ESP, and the connection history.
+     *
+     * @return the snapshot
+     */
+    public ProxyStatusSnapshot getStatusSnapshot() {
+        Instant now = clock.instant();
+        long sightingsSince = now.minus(STATUS_SIGHTING_WINDOW).toEpochMilli();
+        long historySince = now.minus(HISTORY_WINDOW).toEpochMilli();
+
+        // Things using devices behind this proxy
+        Map<String, Thing> thingsByAddress = new HashMap<>();
+        ThingUID proxyUid = getThing().getUID();
+        for (Thing thing : thingRegistry.getAll()) {
+            Object configuredAddress = thing.getConfiguration().get("address");
+            if (proxyUid.equals(thing.getBridgeUID()) && configuredAddress != null) {
+                thingsByAddress.put(configuredAddress.toString().toUpperCase(Locale.ROOT), thing);
+            }
+        }
+
+        // Recent sightings per device address
+        Map<String, List<ProxyStatusSnapshot.Sighting>> sightingsByAddress = new HashMap<>();
+        Map<String, Integer> devicesHeard = new HashMap<>();
+        knownDevices.forEach((longAddress, sightings) -> {
+            List<ProxyStatusSnapshot.Sighting> recent = sightings.stream()
+                    .filter(e -> e.lastSeen().toEpochMilli() >= sightingsSince)
+                    .map(e -> new ProxyStatusSnapshot.Sighting(e.device().getAsString(), e.rssi(),
+                            e.lastSeen().toEpochMilli()))
+                    .toList();
+            if (!recent.isEmpty()) {
+                sightingsByAddress.put(BluetoothAddressUtil.createAddress(longAddress).toString(), recent);
+                recent.forEach(sighting -> devicesHeard.merge(sighting.esp(), 1, Integer::sum));
+            }
+        });
+
+        List<BluetoothConnectionHistory.Summary> connections = connectionHistory.getSummaries(historySince);
+        Set<String> addresses = new TreeSet<>(sightingsByAddress.keySet());
+        connections.forEach(summary -> addresses.add(summary.address()));
+        connectedDevices.values().forEach(device -> addresses.add(device.getAddress().toString()));
+
+        List<ProxyStatusSnapshot.DeviceStatus> devices = new ArrayList<>();
+        for (String address : addresses) {
+            // Every advertising device already exists in the bridge; getDevice() is only called for those, so the
+            // snapshot does not create devices. Devices known only from the history have no device object.
+            long longAddress = BluetoothAddressUtil.convertAddressToLong(new BluetoothAddress(address));
+            ESPHomeBluetoothDevice connected = connectedDevices.get(longAddress);
+            BaseBluetoothDevice device = connected != null ? connected
+                    : sightingsByAddress.containsKey(address) ? getDevice(new BluetoothAddress(address)) : null;
+            Thing thing = thingsByAddress.get(address);
+            ESPHomeHandler via = deviceToHandler.get(longAddress);
+            Integer manufacturerId = device == null ? null : device.getManufacturerId();
+            String manufacturer = BluetoothCompanyIdentifiers.get(manufacturerId);
+            String name = device == null ? null : device.getName();
+            devices.add(new ProxyStatusSnapshot.DeviceStatus(address, name == null ? "" : name,
+                    manufacturerId == null ? -1 : manufacturerId, manufacturer == null ? "" : manufacturer,
+                    thing == null ? "" : thing.getUID().getAsString(),
+                    thing == null ? "" : Objects.requireNonNullElse(thing.getLabel(), ""),
+                    thing == null ? "" : thing.getStatus().toString(),
+                    device == null ? "" : device.getConnectionState().toString(),
+                    via == null ? "" : via.getThing().getUID().getAsString(),
+                    sightingsByAddress.getOrDefault(address, List.of())));
+        }
+
+        // ESPHome devices with Bluetooth proxy enabled, including offline ones
+        Set<ThingUID> activeEsps = new HashSet<>();
+        synchronized (this) {
+            espHomeHandlers.forEach(handler -> activeEsps.add(handler.getThing().getUID()));
+        }
+        List<ProxyStatusSnapshot.EspStatus> esps = new ArrayList<>();
+        thingRegistry.stream().filter(thing -> BindingConstants.THING_TYPE_DEVICE.equals(thing.getThingTypeUID()))
+                .filter(thing -> Boolean.TRUE
+                        .equals(thing.getConfiguration().get(BindingConstants.CONFIG_ENABLE_BLUETOOTH_PROXY)))
+                .sorted(Comparator.comparing(thing -> thing.getUID().getAsString())).forEach(thing -> {
+                    ConnectionSlots slots = connectionSlots.get(thing.getUID());
+                    String uid = thing.getUID().getAsString();
+                    esps.add(new ProxyStatusSnapshot.EspStatus(uid, Objects.requireNonNullElse(thing.getLabel(), uid),
+                            thing.getStatus().toString(), activeEsps.contains(thing.getUID()),
+                            slots == null ? ConnectionCandidate.UNKNOWN_FREE_SLOTS : freeSlots(thing.getUID(), now),
+                            slots == null ? 0 : slots.limit(), slots == null ? 0 : slots.updated().toEpochMilli(),
+                            slots == null ? List.of()
+                                    : slots.allocated().stream()
+                                            .map(a -> BluetoothAddressUtil.createAddress(a).toString()).toList(),
+                            devicesHeard.getOrDefault(uid, 0)));
+                });
+
+        return new ProxyStatusSnapshot(proxyUid.getAsString(),
+                Objects.requireNonNullElse(getThing().getLabel(), proxyUid.getAsString()),
+                getThing().getStatus().toString(), now.toEpochMilli(), esps, devices, connections,
+                connectionHistory.getEvents());
+    }
+
     /**
      * An ESPHome device that may connect to a Bluetooth device.
      *
@@ -504,7 +629,7 @@ public class ESPHomeBluetoothProxyHandler extends AbstractBluetoothBridgeHandler
         }
     }
 
-    private record ConnectionSlots(int free, int limit, Instant updated) {
+    private record ConnectionSlots(int free, int limit, Instant updated, List<Long> allocated) {
     }
 
     private record DeviceAndRSSI(ThingUID device, int rssi, Instant lastSeen) implements Comparable<DeviceAndRSSI> {

@@ -2,6 +2,7 @@ package no.seime.openhab.binding.esphome.internal.bluetooth;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 import java.util.ArrayList;
@@ -31,6 +32,7 @@ import io.esphome.api.BluetoothDeviceRequest;
 import io.esphome.api.BluetoothDeviceRequestType;
 import io.esphome.api.BluetoothGATTGetServicesDoneResponse;
 import io.esphome.api.BluetoothGATTGetServicesRequest;
+import no.seime.openhab.binding.esphome.internal.bluetooth.BluetoothConnectionHistory.EventType;
 import no.seime.openhab.binding.esphome.internal.bluetooth.ESPHomeBluetoothProxyHandler.ConnectionCandidate;
 import no.seime.openhab.binding.esphome.internal.handler.ESPHomeHandler;
 
@@ -402,5 +404,48 @@ public class ESPHomeBluetoothDeviceTest {
         verify(scheduledFutures.get(0)).cancel(false);
         candidates(espA);
         assertTrue(device.connect(), "a new connect is possible");
+    }
+
+    @Test
+    void connectRefusalFailoverAndDisconnectAreRecorded() {
+        candidates(espA, espB);
+        doAnswer(invocation -> {
+            when(proxyHandler.getConnectionCandidates(anyLong()))
+                    .thenReturn(List.of(new ConnectionCandidate(espA, -50, 0),
+                            new ConnectionCandidate(espB, -51, ConnectionCandidate.UNKNOWN_FREE_SLOTS)));
+            return null;
+        }).when(proxyHandler).markNoFreeConnectionSlot(espA);
+        String address = device.getAddress().toString();
+
+        device.connect();
+        refuseConnect(0);
+        device.handleConnectionsMessage(BluetoothDeviceConnectionResponse.newBuilder()
+                .setAddress(device.getAddressAsLong()).setConnected(true).setMtu(23).build());
+        device.disconnect();
+        refuseConnect(0);
+
+        var order = inOrder(proxyHandler);
+        order.verify(proxyHandler).recordConnectionEvent(address, espA, EventType.CONNECTING, "attempt 1");
+        order.verify(proxyHandler).recordConnectionEvent(address, espA, EventType.REFUSED_NO_SLOT,
+                "no free connection slot");
+        order.verify(proxyHandler).recordConnectionEvent(address, espB, EventType.CONNECTING, "attempt 2");
+        order.verify(proxyHandler).recordConnectionEvent(address, espB, EventType.CONNECTED, "mtu 23");
+        order.verify(proxyHandler).recordConnectionEvent(eq(address), eq(espB), eq(EventType.DISCONNECTED), any());
+    }
+
+    @Test
+    void finalConnectFailureIsRecordedAsGaveUp() {
+        when(proxyHandler.getConnectionCandidates(anyLong()))
+                .thenReturn(List.of(new ConnectionCandidate(espA, -50, 0)));
+        device.connect();
+
+        for (int i = 0; i < ESPHomeBluetoothDevice.MAX_SLOT_POLLS; i++) {
+            fireLastTimeout();
+        }
+
+        String address = device.getAddress().toString();
+        verify(proxyHandler).recordConnectionEvent(address, null, EventType.WAITING_FOR_SLOT, null);
+        verify(proxyHandler).recordConnectionEvent(address, null, EventType.GAVE_UP,
+                "No ESPHome proxy with a free connection slot");
     }
 }

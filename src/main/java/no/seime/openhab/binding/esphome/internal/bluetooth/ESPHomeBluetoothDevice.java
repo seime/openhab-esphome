@@ -31,6 +31,7 @@ import com.neovisionaries.bluetooth.ble.advertising.ADStructure;
 import com.neovisionaries.bluetooth.ble.advertising.ServiceData;
 
 import io.esphome.api.*;
+import no.seime.openhab.binding.esphome.internal.bluetooth.BluetoothConnectionHistory.EventType;
 import no.seime.openhab.binding.esphome.internal.bluetooth.ESPHomeBluetoothProxyHandler.ConnectionCandidate;
 import no.seime.openhab.binding.esphome.internal.handler.ESPHomeHandler;
 
@@ -150,6 +151,7 @@ public class ESPHomeBluetoothDevice extends BaseBluetoothDevice {
         if (connected) {
             logger.info("Bluetooth thing {} connected to {} via ESPHome device {} (mtu={})", describeThings(), address,
                     espDevice, rsp.getMtu());
+            recordEvent(lockToHandler, EventType.CONNECTED, "mtu " + rsp.getMtu());
             synchronized (connectMonitor) {
                 connectPending = false;
                 connectionState = ConnectionState.CONNECTED;
@@ -172,7 +174,9 @@ public class ESPHomeBluetoothDevice extends BaseBluetoothDevice {
      */
     private void releaseConnection(Throwable cause) {
         synchronized (connectMonitor) {
-            if (connectPending || connectionState == ConnectionState.CONNECTING) {
+            boolean connecting = connectPending || connectionState == ConnectionState.CONNECTING;
+            recordEvent(lockToHandler, connecting ? EventType.GAVE_UP : EventType.DISCONNECTED, cause.getMessage());
+            if (connecting) {
                 connectFailed = true;
             }
             connectPending = false;
@@ -436,6 +440,7 @@ public class ESPHomeBluetoothDevice extends BaseBluetoothDevice {
                 proxyHandler.reserveConnectionSlot(esp);
                 logger.info("Bluetooth thing {} connecting to {} via ESPHome device {}{}", describeThings(), address,
                         esp.getThing().getUID(), connectAttempts > 1 ? " (attempt " + connectAttempts + ")" : "");
+                recordEvent(esp, EventType.CONNECTING, "attempt " + connectAttempts);
                 // Armed before sending, so an immediate answer from the ESP cancels it.
                 startStateTimeout(ConnectionState.CONNECTING, esp);
                 esp.sendBluetoothCommand(BluetoothDeviceRequest.newBuilder().setAddress(getAddressAsLong())
@@ -449,6 +454,9 @@ public class ESPHomeBluetoothDevice extends BaseBluetoothDevice {
                 failed = true;
             } else if (slotPollsLeft-- > 0) {
                 logger.debug("[{}] No ESPHome proxy with a free connection slot, waiting", address);
+                if (slotPollsLeft == MAX_SLOT_POLLS - 1) {
+                    recordEvent(null, EventType.WAITING_FOR_SLOT, null);
+                }
                 slotWait = proxyHandler.getScheduler().schedule(this::tryConnect, SLOT_POLL_INTERVAL_MILLIS,
                         TimeUnit.MILLISECONDS);
             } else {
@@ -483,16 +491,22 @@ public class ESPHomeBluetoothDevice extends BaseBluetoothDevice {
                 logger.debug("[{}] ESPHome proxy {} has no free connection slot", address,
                         failedHandler.getThing().getUID());
                 proxyHandler.markNoFreeConnectionSlot(failedHandler);
+                recordEvent(failedHandler, EventType.REFUSED_NO_SLOT, "no free connection slot");
             } else {
                 logger.debug("[{}] ESPHome proxy {} failed to connect (esphome error={})", address,
                         failedHandler.getThing().getUID(), error);
                 failedHandlers.add(failedHandler.getThing().getUID());
+                recordEvent(failedHandler, EventType.FAILED, "esphome error=" + error);
             }
             proxyHandler.unlinkDevice(this);
             lockToHandler = null;
         }
         tryConnect();
         return true;
+    }
+
+    private void recordEvent(@Nullable ESPHomeHandler esp, EventType type, @Nullable String detail) {
+        proxyHandler.recordConnectionEvent(address.toString(), esp, type, detail);
     }
 
     private void cancelSlotWait() {
@@ -535,6 +549,7 @@ public class ESPHomeBluetoothDevice extends BaseBluetoothDevice {
                     return false;
                 }
                 // Waiting for a free slot: nothing to tell an ESP, just stop
+                recordEvent(null, EventType.DISCONNECTED, "cancelled while waiting for a free slot");
                 cancelSlotWait();
                 connectPending = false;
                 connectionState = ConnectionState.DISCONNECTED;
