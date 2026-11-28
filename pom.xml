@@ -38,7 +38,9 @@
       jdk.internal.misc;resolution:=optional, \
       net.bytebuddy.jar.asmjdkbridge;resolution:=optional, \
       net.bytebuddy.agent;resolution:=optional, \
-      sun.misc;resolution:=optional</bnd.importpackage>
+      sun.misc;resolution:=optional, \
+      javax.servlet.*;resolution:=optional, \
+      jakarta.servlet.*;resolution:=optional</bnd.importpackage>
 
   </properties>
 
@@ -68,6 +70,15 @@
       <groupId>com.google.guava</groupId>
       <artifactId>guava</artifactId>
       <version>33.7.2-jre</version>
+      <scope>provided</scope>
+    </dependency>
+
+    <!-- Bluetooth status page: openHAB 4.x serves javax.servlet, 5.x jakarta.servlet. Both servlet packages are
+      imported optionally (bnd.importpackage), and only the servlet matching the runtime is ever loaded. -->
+    <dependency>
+      <groupId>jakarta.servlet</groupId>
+      <artifactId>jakarta.servlet-api</artifactId>
+      <version>6.0.0</version>
       <scope>provided</scope>
     </dependency>
 

@@ -3,17 +3,25 @@ package no.seime.openhab.binding.esphome.internal.bluetooth;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.openhab.core.config.core.Configuration;
 import org.openhab.core.thing.Bridge;
 import org.openhab.core.thing.Thing;
 import org.openhab.core.thing.ThingRegistry;
+import org.openhab.core.thing.ThingStatus;
 import org.openhab.core.thing.ThingUID;
 
 import io.esphome.api.BluetoothConnectionsFreeResponse;
+import no.seime.openhab.binding.esphome.internal.BindingConstants;
 import no.seime.openhab.binding.esphome.internal.MonitoredCompositeExecutorService;
+import no.seime.openhab.binding.esphome.internal.bluetooth.BluetoothConnectionHistory.EventType;
 import no.seime.openhab.binding.esphome.internal.bluetooth.ESPHomeBluetoothProxyHandler.ConnectionCandidate;
 import no.seime.openhab.binding.esphome.internal.handler.ESPHomeHandler;
 
@@ -22,6 +30,8 @@ public class ESPHomeBluetoothProxyHandlerTest {
     private static final long ADDRESS = 0xE48501042595L;
 
     private final ThingRegistry thingRegistry = mock(ThingRegistry.class);
+    private final Bridge bridge = mock(Bridge.class);
+    private final List<Thing> things = new java.util.ArrayList<>();
     private ESPHomeBluetoothProxyHandler proxy;
     private ESPHomeHandler espA;
     private ESPHomeHandler espB;
@@ -29,8 +39,12 @@ public class ESPHomeBluetoothProxyHandlerTest {
 
     @BeforeEach
     void setUp() {
-        proxy = new ESPHomeBluetoothProxyHandler(mock(Bridge.class), thingRegistry,
-                mock(MonitoredCompositeExecutorService.class));
+        when(bridge.getUID()).thenReturn(new ThingUID("bluetooth:esphome:proxy"));
+        when(bridge.getLabel()).thenReturn("ESPHome proxy");
+        when(bridge.getStatus()).thenReturn(ThingStatus.ONLINE);
+        when(thingRegistry.getAll()).thenAnswer(invocation -> things);
+        when(thingRegistry.stream()).thenAnswer(invocation -> things.stream());
+        proxy = new ESPHomeBluetoothProxyHandler(bridge, thingRegistry, mock(MonitoredCompositeExecutorService.class));
         espA = registerEsp("esphome:device:a");
         espB = registerEsp("esphome:device:b");
         espC = registerEsp("esphome:device:c");
@@ -42,8 +56,14 @@ public class ESPHomeBluetoothProxyHandlerTest {
         Thing thing = mock(Thing.class);
         when(thing.getUID()).thenReturn(thingUID);
         when(thing.getHandler()).thenReturn(handler);
+        when(thing.getThingTypeUID()).thenReturn(BindingConstants.THING_TYPE_DEVICE);
+        when(thing.getLabel()).thenReturn("ESP " + thingUID.getId());
+        when(thing.getStatus()).thenReturn(ThingStatus.ONLINE);
+        when(thing.getConfiguration())
+                .thenReturn(new Configuration(Map.of(BindingConstants.CONFIG_ENABLE_BLUETOOTH_PROXY, true)));
         when(handler.getThing()).thenReturn(thing);
         when(thingRegistry.get(thingUID)).thenReturn(thing);
+        things.add(thing);
         return handler;
     }
 
@@ -115,5 +135,64 @@ public class ESPHomeBluetoothProxyHandlerTest {
         assertEquals(0, proxy.getConnectionCandidates(ADDRESS).get(0).freeSlots());
         freeSlots(espA, 2);
         assertEquals(2, proxy.getConnectionCandidates(ADDRESS).get(0).freeSlots());
+    }
+
+    private Thing bluetoothThing(String uid, String address) {
+        Thing thing = mock(Thing.class);
+        when(thing.getUID()).thenReturn(new ThingUID(uid));
+        when(thing.getBridgeUID()).thenReturn(new ThingUID("bluetooth:esphome:proxy"));
+        when(thing.getLabel()).thenReturn("Geberit WC");
+        when(thing.getStatus()).thenReturn(ThingStatus.ONLINE);
+        when(thing.getConfiguration()).thenReturn(new Configuration(Map.of("address", address)));
+        when(thing.getThingTypeUID()).thenReturn(new org.openhab.core.thing.ThingTypeUID("bluetooth:duofresh"));
+        things.add(thing);
+        return thing;
+    }
+
+    @Test
+    void snapshotShowsSlotsSightingsAndThings() {
+        proxy.updateDeviceLocation(ADDRESS, -60, espA);
+        proxy.updateDeviceLocation(ADDRESS, -75, espB);
+        proxy.handleBluetoothMessage(BluetoothConnectionsFreeResponse.newBuilder().setFree(2).setLimit(3)
+                .addAllocated(ADDRESS).addAllocated(0).addAllocated(0).build(), espA);
+        bluetoothThing("bluetooth:duofresh:proxy:wc", "E4:85:01:04:25:95");
+
+        ProxyStatusSnapshot snapshot = proxy.getStatusSnapshot();
+
+        assertEquals("bluetooth:esphome:proxy", snapshot.proxyUid());
+        ProxyStatusSnapshot.EspStatus a = snapshot.esps().stream().filter(e -> e.uid().equals("esphome:device:a"))
+                .findFirst().orElseThrow();
+        assertEquals(2, a.freeSlots());
+        assertEquals(3, a.slotLimit());
+        assertEquals(List.of("E4:85:01:04:25:95"), a.allocated(), "empty slots (address 0) are left out");
+        assertEquals(1, a.devicesHeard());
+        ProxyStatusSnapshot.EspStatus c = snapshot.esps().stream().filter(e -> e.uid().equals("esphome:device:c"))
+                .findFirst().orElseThrow();
+        assertEquals(ConnectionCandidate.UNKNOWN_FREE_SLOTS, c.freeSlots());
+
+        ProxyStatusSnapshot.DeviceStatus device = snapshot.devices().get(0);
+        assertEquals("E4:85:01:04:25:95", device.address());
+        assertEquals("bluetooth:duofresh:proxy:wc", device.thingUid());
+        assertEquals("Geberit WC", device.thingLabel());
+        assertEquals(List.of(-60, -75), device.sightings().stream().map(ProxyStatusSnapshot.Sighting::rssi).toList());
+    }
+
+    @Test
+    void snapshotLeavesOutDevicesNotSeenRecentlyUnlessConnectedRecently() {
+        Instant start = Instant.parse("2026-11-28T12:00:00Z");
+        proxy.setClock(Clock.fixed(start, ZoneOffset.UTC));
+        proxy.updateDeviceLocation(ADDRESS, -60, espA);
+        proxy.updateDeviceLocation(0xAABBCCDDEEFFL, -70, espA);
+        proxy.recordConnectionEvent("AA:BB:CC:DD:EE:FF", espA, EventType.CONNECTED, null);
+
+        proxy.setClock(Clock.fixed(start.plus(ESPHomeBluetoothProxyHandler.STATUS_SIGHTING_WINDOW).plusSeconds(1),
+                ZoneOffset.UTC));
+        ProxyStatusSnapshot snapshot = proxy.getStatusSnapshot();
+
+        assertEquals(List.of("AA:BB:CC:DD:EE:FF"),
+                snapshot.devices().stream().map(ProxyStatusSnapshot.DeviceStatus::address).toList());
+        assertTrue(snapshot.devices().get(0).sightings().isEmpty());
+        assertEquals(1, snapshot.connections().size());
+        assertEquals(EventType.CONNECTED, snapshot.events().get(0).type());
     }
 }

@@ -1,0 +1,595 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ESPHome Bluetooth</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #ffffff; --text: #1d2330; --muted: #6b7385; --line: #e2e5ea;
+    --accent: #2f6fde; --good: #1f9d55; --warn: #d4a106; --bad: #d64545; --chip: #eef1f5;
+    --node-core: #2f6fde; --node-esp: #0fa3b1; --node-known: #00897b; --node-unknown: #9aa3b2;
+    --rssi-1: #2e9d3a; --rssi-2: #7cb342; --rssi-3: #d4b106; --rssi-4: #f0a000; --rssi-5: #f57c00; --rssi-6: #e64a19; --rssi-7: #d32f2f;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #12151b; --panel: #1a1f27; --text: #e4e7ec; --muted: #8b93a3; --line: #2a313c;
+      --accent: #5b8ff0; --good: #3fbf74; --warn: #e0b33a; --bad: #e86a6a; --chip: #232a35;
+      --node-core: #5b8ff0; --node-esp: #26c6da; --node-known: #26a69a; --node-unknown: #5d6575;
+      --rssi-1: #4caf50; --rssi-2: #9ccc65; --rssi-3: #ffd54f; --rssi-4: #ffb300; --rssi-5: #ff8a3d; --rssi-6: #ff7043; --rssi-7: #ef5350;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); }
+  header { display: flex; align-items: center; gap: 16px; padding: 12px 16px; border-bottom: 1px solid var(--line); background: var(--panel); flex-wrap: wrap; }
+  header h1 { font-size: 17px; margin: 0; font-weight: 600; }
+  header .meta { color: var(--muted); font-size: 12px; }
+  nav { display: flex; gap: 4px; margin-left: auto; }
+  nav button { border: 1px solid var(--line); background: transparent; color: var(--text); padding: 6px 12px; border-radius: 6px; cursor: pointer; font: inherit; }
+  nav button.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+  main { padding: 16px; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+  .hidden { display: none !important; }
+  .toolbar { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+  .toolbar label { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+  .toolbar input[type=search] { padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); min-width: 180px; }
+  .legend { display: flex; gap: 12px; margin-left: auto; color: var(--muted); font-size: 12px; align-items: center; flex-wrap: wrap; }
+  .legend i { display: inline-block; width: 18px; height: 3px; vertical-align: middle; margin-right: 4px; }
+  #map { width: 100%; height: calc(100vh - 170px); min-height: 420px; display: block; cursor: grab; touch-action: none; }
+  #map.dragging { cursor: grabbing; }
+  svg text { fill: var(--text); font-size: 11px; pointer-events: none; }
+  svg .esp-label { font-size: 12px; font-weight: 600; }
+  svg .slots { font-size: 10px; fill: var(--muted); }
+  svg .node { cursor: pointer; }
+  svg .edge { stroke-opacity: .55; }
+  svg .edge.connected { stroke-opacity: 1; stroke-width: 4; stroke: var(--accent); stroke-dasharray: 8 5; animation: flow 1s linear infinite; }
+  svg .edge.uplink { stroke: var(--node-core); stroke-opacity: .8; stroke-width: 3; }
+  svg .dim { opacity: .12; }
+  @keyframes flow { to { stroke-dashoffset: -13; } }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 500; font-size: 12px; text-transform: uppercase; letter-spacing: .03em; cursor: pointer; user-select: none; white-space: nowrap; }
+  th.sorted::after { content: " ▾"; }
+  th.sorted.asc::after { content: " ▴"; }
+  td.mono, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+  .muted { color: var(--muted); }
+  .chip { display: inline-block; background: var(--chip); border-radius: 10px; padding: 1px 8px; margin: 1px 3px 1px 0; font-size: 12px; white-space: nowrap; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
+  .bar { display: inline-block; width: 90px; height: 8px; border-radius: 4px; background: var(--chip); overflow: hidden; vertical-align: middle; margin-right: 8px; }
+  .bar > span { display: block; height: 100%; }
+  .section-title { padding: 12px 12px 4px; font-weight: 600; }
+  .empty { padding: 24px; color: var(--muted); text-align: center; }
+  #error { color: var(--bad); }
+  .table-wrap { overflow-x: auto; }
+</style>
+</head>
+<body>
+<header>
+  <h1>ESPHome Bluetooth</h1>
+  <span class="meta" id="summary">Loading…</span>
+  <span class="meta" id="error"></span>
+  <nav>
+    <button data-tab="map" class="active">Visualization</button>
+    <button data-tab="devices">Advertisement monitor</button>
+    <button data-tab="connections">Connection monitor</button>
+    <button data-tab="proxies">Proxies</button>
+  </nav>
+</header>
+<main>
+  <section id="tab-map" class="panel">
+    <div class="toolbar">
+      <label>Min RSSI <input id="minRssi" type="range" min="-100" max="-40" step="1" value="-95"> <span id="minRssiValue" class="mono">-95</span></label>
+      <label><input id="onlyThings" type="checkbox"> Only devices with a Thing</label>
+      <label><input id="strongestOnly" type="checkbox" checked> Strongest proxy only</label>
+      <input id="search" type="search" placeholder="Search name or MAC">
+      <div class="legend">
+        <span><span class="dot" style="background:var(--node-esp)"></span>Proxy</span>
+        <span><span class="dot" style="background:var(--node-known)"></span>Known (has a Thing)</span>
+        <span><span class="dot" style="background:var(--node-unknown)"></span>Unknown</span>
+        <span><i style="background:linear-gradient(90deg,var(--rssi-1),var(--rssi-3),var(--rssi-5),var(--rssi-7))"></i>RSSI &gt; -70 … &lt; -95</span>
+        <span><i style="background:var(--accent)"></i>connected</span>
+        <span class="muted">Drag to pin, double-click to release, wheel to zoom</span>
+      </div>
+    </div>
+    <svg id="map"><g id="viewport"><g id="edges"></g><g id="nodes"></g></g></svg>
+  </section>
+
+  <section id="tab-proxies" class="panel hidden">
+    <div class="table-wrap"><table id="proxiesTable"></table></div>
+  </section>
+
+  <section id="tab-devices" class="panel hidden">
+    <div class="toolbar">
+      <input id="deviceSearch" type="search" placeholder="Search name, MAC or Thing">
+      <label><input id="deviceOnlyThings" type="checkbox"> Only devices with a Thing</label>
+    </div>
+    <div class="table-wrap"><table id="devicesTable"></table></div>
+  </section>
+
+  <section id="tab-connections" class="panel hidden">
+    <div class="section-title">Active connections (connection slots in use)</div>
+    <div class="table-wrap"><table id="allocationsTable"></table></div>
+    <div class="section-title">Connected now or recently (24 h)</div>
+    <div class="table-wrap"><table id="connectionsTable"></table></div>
+    <div class="section-title">Connection events</div>
+    <div class="table-wrap"><table id="eventsTable"></table></div>
+  </section>
+</main>
+<script>
+(() => {
+  'use strict';
+  const POLL_MS = 5000;
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  let data = null;            // merged view of all proxy bridges
+  let activeTab = 'map';
+  const sortState = {};       // per table: {key, asc}
+
+  // ---------- helpers ----------
+  const $ = id => document.getElementById(id);
+  const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+  const shortUid = uid => (uid || '').split(':').pop();
+  function ago(ms) {
+    if (!ms) return '—';
+    const s = Math.max(0, Math.round((Date.now() - ms) / 1000));
+    if (s < 60) return s + ' s ago';
+    if (s < 3600) return Math.round(s / 60) + ' min ago';
+    if (s < 86400) return Math.round(s / 3600) + ' h ago';
+    return Math.round(s / 86400) + ' d ago';
+  }
+  const time = ms => ms ? new Date(ms).toLocaleTimeString() : '—';
+  // Same scale as Home Assistant's Bluetooth visualization
+  const RSSI_THRESHOLDS = [-70, -75, -80, -85, -90, -95];
+  function rssiColor(rssi) {
+    const i = RSSI_THRESHOLDS.findIndex(t => rssi > t);
+    return `var(--rssi-${i < 0 ? 7 : i + 1})`;
+  }
+  const lineWidth = rssi => rssi > -33 ? 3 : rssi > -66 ? 2 : 1;
+  const statusColor = s => s === 'ONLINE' || s === 'CONNECTED' ? 'var(--good)' : (s === 'OFFLINE' || s === 'DISCONNECTED' ? 'var(--bad)' : 'var(--warn)');
+  const deviceName = d => d.thingLabel || d.name || d.address;
+
+  // ---------- data ----------
+  function merge(snapshots) {
+    const esps = new Map(), devices = new Map();
+    const connections = [], events = [];
+    for (const snap of snapshots) {
+      snap.esps.forEach(e => esps.set(e.uid, e));
+      snap.devices.forEach(d => devices.set(d.address, d));
+      connections.push(...snap.connections);
+      events.push(...snap.events);
+    }
+    events.sort((a, b) => b.timestamp - a.timestamp);
+    connections.sort((a, b) => b.lastEvent - a.lastEvent);
+    return { snapshots, esps, devices, connections, events };
+  }
+  const espLabel = uid => (data && data.esps.get(uid)?.label) || shortUid(uid);
+  const deviceByAddress = a => data && data.devices.get(a);
+
+  async function poll() {
+    try {
+      const response = await fetch('api/status', { cache: 'no-store' });
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      data = merge(await response.json());
+      $('error').textContent = '';
+      renderSummary();
+      render();
+    } catch (e) {
+      $('error').textContent = 'Update failed: ' + e.message;
+    }
+  }
+
+  function renderSummary() {
+    if (!data.snapshots.length) {
+      $('summary').textContent = 'No ESPHome Bluetooth proxy bridge found';
+      return;
+    }
+    const esps = [...data.esps.values()].filter(e => e.proxyActive);
+    const free = esps.filter(e => e.freeSlots >= 0).reduce((n, e) => n + e.freeSlots, 0);
+    const limit = esps.reduce((n, e) => n + e.slotLimit, 0);
+    const connected = [...data.devices.values()].filter(d => d.connectedVia).length;
+    $('summary').textContent = `${esps.length} proxies · ${free}/${limit} slots free · ${data.devices.size} devices · ${connected} connected · updated ${time(Date.now())}`;
+  }
+
+  function render() {
+    if (!data) return;
+    if (activeTab === 'map') renderMap();
+    if (activeTab === 'proxies') renderProxies();
+    if (activeTab === 'devices') renderDevices();
+    if (activeTab === 'connections') renderConnections();
+  }
+
+  // ---------- tables ----------
+  function table(el, id, columns, rows, defaultSort) {
+    const state = sortState[id] || (sortState[id] = { key: defaultSort, asc: false });
+    const column = columns.find(c => c.key === state.key) || columns[0];
+    const value = column.sort || column.value || (() => '');
+    rows = [...rows].sort((a, b) => {
+      const va = value(a), vb = value(b);
+      const cmp = typeof va === 'number' && typeof vb === 'number' ? va - vb : String(va).localeCompare(String(vb));
+      return state.asc ? cmp : -cmp;
+    });
+    el.innerHTML = '<thead><tr>' + columns.map(c =>
+      `<th data-key="${c.key}" class="${c.key === state.key ? 'sorted' + (state.asc ? ' asc' : '') : ''}">${esc(c.title)}</th>`).join('') +
+      '</tr></thead><tbody>' +
+      (rows.length ? rows.map(r => '<tr>' + columns.map(c => `<td class="${c.cls || ''}">${c.html(r)}</td>`).join('') + '</tr>').join('')
+        : `<tr><td colspan="${columns.length}" class="empty">Nothing to show</td></tr>`) + '</tbody>';
+    el.querySelectorAll('th').forEach(th => th.onclick = () => {
+      const key = th.dataset.key;
+      sortState[id] = { key, asc: state.key === key ? !state.asc : false };
+      render();
+    });
+  }
+
+  function slotBar(e) {
+    if (e.freeSlots < 0 || !e.slotLimit) return '<span class="muted">unknown</span>';
+    const used = e.slotLimit - e.freeSlots;
+    const pct = Math.round(100 * used / e.slotLimit);
+    const color = e.freeSlots === 0 ? 'var(--bad)' : (used ? 'var(--warn)' : 'var(--good)');
+    return `<span class="bar"><span style="width:${pct}%;background:${color}"></span></span>${e.freeSlots}/${e.slotLimit} free`;
+  }
+
+  function renderProxies() {
+    table($('proxiesTable'), 'proxies', [
+      { key: 'label', title: 'ESP', value: e => e.label, html: e => `<b>${esc(e.label)}</b><div class="muted mono">${esc(e.uid)}</div>` },
+      { key: 'status', title: 'Status', value: e => e.status, html: e => `<span class="dot" style="background:${statusColor(e.status)}"></span>${esc(e.status)}${e.proxyActive ? '' : ' <span class="muted">(proxy inactive)</span>'}` },
+      { key: 'free', title: 'Connection slots', sort: e => e.freeSlots, html: slotBar },
+      { key: 'allocated', title: 'Holding a slot', sort: e => e.allocated.length, html: e => e.allocated.map(a => `<span class="chip">${esc(deviceByAddress(a) ? deviceName(deviceByAddress(a)) : a)}</span>`).join('') || '<span class="muted">—</span>' },
+      { key: 'heard', title: 'Devices heard', sort: e => e.devicesHeard, html: e => String(e.devicesHeard) },
+      { key: 'updated', title: 'Slot report', sort: e => e.slotsUpdated, html: e => ago(e.slotsUpdated) },
+    ], [...data.esps.values()], 'heard');
+  }
+
+  function renderDevices() {
+    const q = $('deviceSearch').value.trim().toLowerCase();
+    const onlyThings = $('deviceOnlyThings').checked;
+    const rows = [...data.devices.values()].filter(d => (!onlyThings || d.thingUid) &&
+      (!q || [d.name, d.address, d.thingLabel, d.thingUid, d.manufacturer].some(v => (v || '').toLowerCase().includes(q))));
+    const best = d => d.sightings[0];
+    table($('devicesTable'), 'devices', [
+      { key: 'name', title: 'Device', value: d => deviceName(d), html: d => `<b>${esc(d.name || '—')}</b><div class="muted mono">${esc(d.address)}</div>${d.manufacturer ? `<div class="muted">${esc(d.manufacturer)}</div>` : ''}` },
+      { key: 'thing', title: 'Thing', value: d => d.thingLabel, html: d => d.thingUid ? `<span class="dot" style="background:${statusColor(d.thingStatus)}"></span>${esc(d.thingLabel)}<div class="muted mono">${esc(d.thingUid)}</div>` : '<span class="muted">—</span>' },
+      { key: 'rssi', title: 'Best RSSI', sort: d => best(d) ? best(d).rssi : -999, html: d => best(d) ? `<span class="dot" style="background:${rssiColor(best(d).rssi)}"></span>${best(d).rssi} dBm<div class="muted">${esc(espLabel(best(d).esp))}</div>` : '<span class="muted">not heard</span>' },
+      { key: 'esps', title: 'Heard by', sort: d => d.sightings.length, html: d => d.sightings.map(s => `<span class="chip" title="${esc(ago(s.lastSeen))}">${esc(espLabel(s.esp))} ${s.rssi}</span>`).join('') },
+      { key: 'state', title: 'Connection', value: d => d.connectedVia ? 'A' + d.connectionState : d.connectionState, html: d => d.connectedVia ? `<span class="dot" style="background:${statusColor(d.connectionState)}"></span>${esc(d.connectionState)}<div class="muted">via ${esc(espLabel(d.connectedVia))}</div>` : `<span class="muted">${esc(d.connectionState || '—')}</span>` },
+      { key: 'seen', title: 'Last seen', sort: d => best(d) ? Math.max(...d.sightings.map(s => s.lastSeen)) : 0, html: d => best(d) ? ago(Math.max(...d.sightings.map(s => s.lastSeen))) : '—' },
+    ], rows, 'rssi');
+  }
+
+  const EVENT_COLORS = { CONNECTED: 'var(--good)', DISCONNECTED: 'var(--muted)', CONNECTING: 'var(--accent)', WAITING_FOR_SLOT: 'var(--warn)', REFUSED_NO_SLOT: 'var(--warn)', FAILED: 'var(--bad)', GAVE_UP: 'var(--bad)' };
+  function renderConnections() {
+    // Like Home Assistant's connection monitor: one row per slot an ESP reports as allocated
+    const allocations = [];
+    for (const e of data.esps.values()) e.allocated.forEach(a => allocations.push({ address: a, esp: e }));
+    table($('allocationsTable'), 'allocations', [
+      { key: 'address', title: 'Address', value: r => r.address, cls: 'mono', html: r => esc(r.address) },
+      { key: 'name', title: 'Name', value: r => deviceByAddress(r.address)?.name || '', html: r => esc(deviceByAddress(r.address)?.name || '—') },
+      { key: 'thing', title: 'Thing', value: r => deviceByAddress(r.address)?.thingLabel || '', html: r => { const d = deviceByAddress(r.address); return d && d.thingUid ? `<span class="dot" style="background:${statusColor(d.thingStatus)}"></span>${esc(d.thingLabel)}` : '<span class="muted">— (not openHAB, or another client)</span>'; } },
+      { key: 'source', title: 'Source', value: r => r.esp.label, html: r => esc(r.esp.label) },
+      { key: 'sourceUid', title: 'Source Thing', value: r => r.esp.uid, cls: 'mono', html: r => esc(r.esp.uid) },
+    ], allocations, 'source');
+    table($('connectionsTable'), 'connections', [
+      { key: 'device', title: 'Device', value: c => deviceByAddress(c.address) ? deviceName(deviceByAddress(c.address)) : c.address, html: c => { const d = deviceByAddress(c.address); return `<b>${esc(d ? deviceName(d) : c.address)}</b><div class="muted mono">${esc(c.address)}</div>`; } },
+      { key: 'state', title: 'State', value: c => c.state, html: c => { const d = deviceByAddress(c.address); const now = d && d.connectedVia && d.connectionState === 'CONNECTED'; return `<span class="dot" style="background:${now ? 'var(--good)' : (EVENT_COLORS[c.state] || 'var(--muted)')}"></span>${now ? 'CONNECTED' : esc(c.state)}`; } },
+      { key: 'esp', title: 'ESP', value: c => espLabel(c.esp), html: c => esc(c.esp ? espLabel(c.esp) : '—') },
+      { key: 'connected', title: 'Last connected', sort: c => c.lastConnected, html: c => c.lastConnected ? `${ago(c.lastConnected)}<div class="muted">${time(c.lastConnected)}</div>` : '—' },
+      { key: 'disconnected', title: 'Last disconnected', sort: c => c.lastDisconnected, html: c => c.lastDisconnected ? `${ago(c.lastDisconnected)}<div class="muted">${time(c.lastDisconnected)}</div>` : '—' },
+      { key: 'count', title: 'Connects', sort: c => c.connectCount, html: c => String(c.connectCount) },
+      { key: 'failures', title: 'Failures', sort: c => c.failureCount, html: c => c.failureCount ? `${c.failureCount}<div class="muted">${esc(c.lastError)}</div>` : '0' },
+    ], data.connections, 'connected');
+    table($('eventsTable'), 'events', [
+      { key: 'time', title: 'Time', sort: e => e.timestamp, html: e => `${time(e.timestamp)}<div class="muted">${ago(e.timestamp)}</div>` },
+      { key: 'device', title: 'Device', value: e => e.address, html: e => { const d = deviceByAddress(e.address); return `${esc(d ? deviceName(d) : e.address)}<div class="muted mono">${esc(e.address)}</div>`; } },
+      { key: 'type', title: 'Event', value: e => e.type, html: e => `<span class="dot" style="background:${EVENT_COLORS[e.type] || 'var(--muted)'}"></span>${esc(e.type)}` },
+      { key: 'esp', title: 'ESP', value: e => e.esp, html: e => esc(e.esp ? espLabel(e.esp) : '—') },
+      { key: 'detail', title: 'Detail', value: e => e.detail, html: e => `<span class="muted">${esc(e.detail)}</span>` },
+    ], data.events, 'time');
+  }
+
+  // ---------- map ----------
+  const svg = $('map'), viewport = $('viewport'), edgeLayer = $('edges'), nodeLayer = $('nodes');
+  const positions = new Map();   // id -> {x, y, vx, vy, fixed}
+  const CORE_ID = '__openhab__';
+  let view = { x: 0, y: 0, k: 1 };
+  let graph = { nodes: [], edges: [] };
+  let alpha = 0, frame = null, dragNode = null, panStart = null, userView = false;
+
+  function fitToView() {
+    if (userView || !graph.nodes.length) return;
+    const rect = svg.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const n of graph.nodes) {
+      const p = positions.get(n.id);
+      x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y);
+    }
+    const pad = 60;
+    const k = Math.min(1.5, (rect.width - 2 * pad) / Math.max(1, x1 - x0), (rect.height - 2 * pad) / Math.max(1, y1 - y0));
+    view = { k, x: rect.width / 2 - k * (x0 + x1) / 2, y: rect.height / 2 - k * (y0 + y1) / 2 };
+  }
+
+  function buildGraph() {
+    const minRssi = +$('minRssi').value;
+    const onlyThings = $('onlyThings').checked;
+    const strongestOnly = $('strongestOnly').checked;
+    const nodes = [{ id: CORE_ID, kind: 'core' }], edges = [];
+    const espIds = new Set();
+    for (const e of data.esps.values()) {
+      if (!e.proxyActive && !e.devicesHeard) continue;
+      nodes.push({ id: e.uid, kind: 'esp', esp: e });
+      edges.push({ source: CORE_ID, target: e.uid, uplink: true });
+      espIds.add(e.uid);
+    }
+    for (const d of data.devices.values()) {
+      if (onlyThings && !d.thingUid) continue;
+      let sightings = d.sightings.filter(s => s.rssi >= minRssi && espIds.has(s.esp));
+      if (d.connectedVia && espIds.has(d.connectedVia) && !sightings.some(s => s.esp === d.connectedVia)) {
+        sightings.push({ esp: d.connectedVia, rssi: d.sightings.find(s => s.esp === d.connectedVia)?.rssi ?? -100, lastSeen: 0 });
+      }
+      if (!sightings.length) continue;
+      if (strongestOnly) {
+        const keep = d.connectedVia ? sightings.find(s => s.esp === d.connectedVia) : sightings[0];
+        sightings = [keep || sightings[0]];
+      }
+      nodes.push({ id: d.address, kind: 'device', device: d });
+      sightings.forEach(s => edges.push({ source: s.esp, target: d.address, rssi: s.rssi, known: !!d.thingUid, connected: d.connectedVia === s.esp }));
+    }
+    return { nodes, edges };
+  }
+
+  function ensurePositions() {
+    const rect = svg.getBoundingClientRect();
+    const cx = rect.width / 2, cy = rect.height / 2;
+    const core = positions.get(CORE_ID) || { vx: 0, vy: 0 };
+    Object.assign(core, { x: cx, y: cy, fixed: true });
+    positions.set(CORE_ID, core);
+    const esps = graph.nodes.filter(n => n.kind === 'esp');
+    esps.forEach((n, i) => {
+      if (!positions.has(n.id)) {
+        const a = 2 * Math.PI * i / Math.max(1, esps.length);
+        const r = ringRadius();
+        positions.set(n.id, { x: cx + r * Math.cos(a), y: cy + r * Math.sin(a), vx: 0, vy: 0 });
+      }
+    });
+    graph.nodes.filter(n => n.kind === 'device').forEach(n => {
+      if (!positions.has(n.id)) {
+        const edge = graph.edges.find(e => e.target === n.id);
+        const anchor = edge && positions.get(edge.source) || { x: cx, y: cy };
+        positions.set(n.id, { x: anchor.x + (Math.random() - .5) * 80, y: anchor.y + (Math.random() - .5) * 80, vx: 0, vy: 0 });
+      }
+    });
+  }
+
+  function ringRadius() {
+    const rect = svg.getBoundingClientRect();
+    return Math.max(140, Math.min(rect.width, rect.height) * 0.25);
+  }
+
+  function step() {
+    const rect = svg.getBoundingClientRect();
+    const cx = rect.width / 2, cy = rect.height / 2;
+    const nodes = graph.nodes.map(n => ({ n, p: positions.get(n.id) }));
+    // repulsion
+    for (let i = 0; i < nodes.length; i++) {
+      const a = nodes[i];
+      for (let j = i + 1; j < nodes.length; j++) {
+        const b = nodes[j];
+        let dx = b.p.x - a.p.x, dy = b.p.y - a.p.y;
+        let d2 = dx * dx + dy * dy;
+        if (d2 < 1) { dx = Math.random(); dy = Math.random(); d2 = 1; }
+        const strength = (a.n.kind !== 'device' && b.n.kind !== 'device' ? 9000 : 700) / d2;
+        const d = Math.sqrt(d2);
+        const fx = dx / d * strength, fy = dy / d * strength;
+        a.p.vx -= fx; a.p.vy -= fy; b.p.vx += fx; b.p.vy += fy;
+      }
+    }
+    // springs: stronger signal = shorter link
+    for (const e of graph.edges) {
+      const s = positions.get(e.source), t = positions.get(e.target);
+      const dx = t.x - s.x, dy = t.y - s.y;
+      const d = Math.sqrt(dx * dx + dy * dy) || 1;
+      const length = e.uplink ? ringRadius() : 50 + Math.max(0, -e.rssi - 40) * 4.5;
+      const k = (d - length) * 0.02;
+      const fx = dx / d * k, fy = dy / d * k;
+      s.vx += fx * 0.15; s.vy += fy * 0.15;
+      t.vx -= fx; t.vy -= fy;
+    }
+    // gravity and integration
+    for (const { n, p } of nodes) {
+      p.vx += (cx - p.x) * (n.kind === 'device' ? 0.001 : 0.004);
+      p.vy += (cy - p.y) * (n.kind === 'device' ? 0.001 : 0.004);
+      if (p.fixed) { p.vx = p.vy = 0; continue; }
+      p.vx *= 0.6; p.vy *= 0.6;
+      p.x += p.vx * alpha; p.y += p.vy * alpha;
+    }
+  }
+
+  function draw() {
+    const focus = $('search').value.trim().toLowerCase();
+    const match = n => !focus || n.kind === 'core' || (n.kind === 'device' ? [n.device.name, n.device.address, n.device.thingLabel] : [n.esp.label, n.esp.uid])
+      .some(v => (v || '').toLowerCase().includes(focus));
+    const matched = new Set(graph.nodes.filter(match).map(n => n.id));
+    if (focus) graph.edges.forEach(e => { if (matched.has(e.target)) matched.add(e.source); });
+
+    edgeLayer.replaceChildren(...graph.edges.map(e => {
+      const s = positions.get(e.source), t = positions.get(e.target);
+      const line = document.createElementNS(SVG_NS, 'line');
+      line.setAttribute('x1', s.x); line.setAttribute('y1', s.y); line.setAttribute('x2', t.x); line.setAttribute('y2', t.y);
+      line.setAttribute('class', 'edge' + (e.uplink ? ' uplink' : '') + (e.connected ? ' connected' : '') + (focus && !(matched.has(e.target)) ? ' dim' : ''));
+      if (!e.uplink && !e.connected) {
+        // like Home Assistant: only known devices get the RSSI colour
+        line.setAttribute('stroke', e.known ? rssiColor(e.rssi) : 'var(--node-unknown)');
+        line.setAttribute('stroke-width', lineWidth(e.rssi));
+      }
+      const title = document.createElementNS(SVG_NS, 'title');
+      title.textContent = e.uplink ? `openHAB → ${espLabel(e.target)}`
+        : `${espLabel(e.source)} → ${deviceName(deviceByAddress(e.target))}\nRSSI: ${e.rssi} dBm${e.connected ? '\nconnected' : ''}`;
+      line.appendChild(title);
+      return line;
+    }));
+
+    nodeLayer.replaceChildren(...graph.nodes.map(n => {
+      const p = positions.get(n.id);
+      const g = document.createElementNS(SVG_NS, 'g');
+      g.setAttribute('class', 'node' + (focus && !matched.has(n.id) ? ' dim' : ''));
+      g.setAttribute('transform', `translate(${p.x},${p.y})`);
+      g.dataset.id = n.id;
+      const title = document.createElementNS(SVG_NS, 'title');
+      if (n.kind === 'core') {
+        const rect = document.createElementNS(SVG_NS, 'rect');
+        rect.setAttribute('x', -20); rect.setAttribute('y', -20); rect.setAttribute('width', 40); rect.setAttribute('height', 40);
+        rect.setAttribute('rx', 8); rect.setAttribute('fill', 'var(--node-core)');
+        const label = document.createElementNS(SVG_NS, 'text');
+        label.setAttribute('class', 'esp-label'); label.setAttribute('text-anchor', 'middle'); label.setAttribute('y', 36);
+        label.textContent = 'openHAB';
+        g.append(rect, label);
+        title.textContent = 'openHAB';
+      } else if (n.kind === 'esp') {
+        const e = n.esp, r = 15;
+        const circle = document.createElementNS(SVG_NS, 'circle');
+        circle.setAttribute('r', r); circle.setAttribute('fill', e.status === 'ONLINE' ? 'var(--node-esp)' : 'var(--bad)');
+        g.appendChild(circle);
+        if (e.slotLimit > 0 && e.freeSlots >= 0) {
+          // one arc segment per slot, coloured when in use
+          for (let i = 0; i < e.slotLimit; i++) {
+            const a0 = -Math.PI / 2 + 2 * Math.PI * i / e.slotLimit + 0.08, a1 = -Math.PI / 2 + 2 * Math.PI * (i + 1) / e.slotLimit - 0.08;
+            const arc = document.createElementNS(SVG_NS, 'path');
+            const R = r + 6;
+            arc.setAttribute('d', `M ${R * Math.cos(a0)} ${R * Math.sin(a0)} A ${R} ${R} 0 0 1 ${R * Math.cos(a1)} ${R * Math.sin(a1)}`);
+            arc.setAttribute('fill', 'none'); arc.setAttribute('stroke-width', 4);
+            arc.setAttribute('stroke', i < e.slotLimit - e.freeSlots ? (e.freeSlots === 0 ? 'var(--bad)' : 'var(--warn)') : 'var(--good)');
+            g.appendChild(arc);
+          }
+        }
+        const label = document.createElementNS(SVG_NS, 'text');
+        label.setAttribute('class', 'esp-label'); label.setAttribute('text-anchor', 'middle'); label.setAttribute('y', r + 22);
+        label.textContent = e.label;
+        const slots = document.createElementNS(SVG_NS, 'text');
+        slots.setAttribute('class', 'slots'); slots.setAttribute('text-anchor', 'middle'); slots.setAttribute('y', 4); slots.setAttribute('style', 'fill:#fff');
+        slots.textContent = e.freeSlots >= 0 && e.slotLimit ? `${e.freeSlots}/${e.slotLimit}` : '?';
+        g.append(label, slots);
+        title.textContent = `${e.label} (${e.status})\n${e.freeSlots >= 0 ? e.freeSlots + ' of ' + e.slotLimit + ' slots free' : 'slots unknown'}\n${e.devicesHeard} devices heard`;
+      } else {
+        const d = n.device;
+        const circle = document.createElementNS(SVG_NS, 'circle');
+        circle.setAttribute('r', d.thingUid ? 9 : 6);
+        circle.setAttribute('fill', d.connectedVia ? 'var(--accent)' : (d.thingUid ? 'var(--node-known)' : 'var(--node-unknown)'));
+        circle.setAttribute('stroke', 'var(--panel)'); circle.setAttribute('stroke-width', 1.5);
+        g.appendChild(circle);
+        if (d.thingUid || d.connectedVia || (focus && matched.has(n.id))) {
+          const label = document.createElementNS(SVG_NS, 'text');
+          label.setAttribute('x', 11); label.setAttribute('y', 4);
+          label.textContent = deviceName(d);
+          g.appendChild(label);
+        }
+        const rssis = d.sightings.map(s => `${espLabel(s.esp)}: ${s.rssi} dBm`).join('\n');
+        title.textContent = `${deviceName(d)}\n${d.address}${d.manufacturer ? '\n' + d.manufacturer : ''}${d.thingUid ? '\nThing: ' + d.thingUid + ' (' + d.thingStatus + ')' : ''}${d.connectedVia ? '\nConnected via ' + espLabel(d.connectedVia) : ''}\n${rssis}`;
+      }
+      g.appendChild(title);
+      return g;
+    }));
+    viewport.setAttribute('transform', `translate(${view.x},${view.y}) scale(${view.k})`);
+  }
+
+  function tick() {
+    for (let i = 0; i < 3 && alpha > 0.02; i++) { step(); alpha *= 0.985; }
+    if (!dragNode) fitToView();
+    draw();
+    frame = alpha > 0.02 || dragNode ? requestAnimationFrame(tick) : null;
+  }
+  function reheat(value) {
+    alpha = Math.max(alpha, value);
+    if (!frame) frame = requestAnimationFrame(tick);
+  }
+
+  function renderMap() {
+    const previous = new Set(graph.nodes.map(n => n.id));
+    graph = buildGraph();
+    ensurePositions();
+    const changed = graph.nodes.length !== previous.size || graph.nodes.some(n => !previous.has(n.id));
+    reheat(changed ? 1 : 0.05);
+  }
+
+  // interaction: pan, zoom, drag nodes
+  const toGraph = (clientX, clientY) => {
+    const rect = svg.getBoundingClientRect();
+    return { x: (clientX - rect.left - view.x) / view.k, y: (clientY - rect.top - view.y) / view.k };
+  };
+  svg.addEventListener('pointerdown', ev => {
+    const nodeEl = ev.target.closest('.node');
+    svg.setPointerCapture(ev.pointerId);
+    if (nodeEl && nodeEl.dataset.id !== CORE_ID) {
+      dragNode = positions.get(nodeEl.dataset.id);
+      dragNode.fixed = true;
+      reheat(0.3);
+    } else {
+      panStart = { x: ev.clientX - view.x, y: ev.clientY - view.y };
+      userView = true;
+      svg.classList.add('dragging');
+    }
+  });
+  svg.addEventListener('pointermove', ev => {
+    if (dragNode) {
+      const p = toGraph(ev.clientX, ev.clientY);
+      dragNode.x = p.x; dragNode.y = p.y;
+      draw();
+    } else if (panStart) {
+      view.x = ev.clientX - panStart.x; view.y = ev.clientY - panStart.y;
+      viewport.setAttribute('transform', `translate(${view.x},${view.y}) scale(${view.k})`);
+    }
+  });
+  const endDrag = () => { dragNode = null; panStart = null; svg.classList.remove('dragging'); };
+  svg.addEventListener('pointerup', endDrag);
+  svg.addEventListener('pointercancel', endDrag);
+  svg.addEventListener('dblclick', ev => {
+    const nodeEl = ev.target.closest('.node');
+    if (nodeEl && nodeEl.dataset.id !== CORE_ID) { positions.get(nodeEl.dataset.id).fixed = false; reheat(0.3); }
+  });
+  svg.addEventListener('wheel', ev => {
+    ev.preventDefault();
+    userView = true;
+    const rect = svg.getBoundingClientRect();
+    const mx = ev.clientX - rect.left, my = ev.clientY - rect.top;
+    const k = Math.min(4, Math.max(0.2, view.k * Math.exp(-ev.deltaY * 0.0015)));
+    view.x = mx - (mx - view.x) * k / view.k; view.y = my - (my - view.y) * k / view.k; view.k = k;
+    viewport.setAttribute('transform', `translate(${view.x},${view.y}) scale(${view.k})`);
+  }, { passive: false });
+
+  // ---------- controls ----------
+  function loadPrefs() {
+    try {
+      const prefs = JSON.parse(localStorage.getItem('esphome-bluetooth') || '{}');
+      if (prefs.minRssi) $('minRssi').value = prefs.minRssi;
+      if (prefs.onlyThings != null) $('onlyThings').checked = prefs.onlyThings;
+      if (prefs.strongestOnly != null) $('strongestOnly').checked = prefs.strongestOnly;
+      if (prefs.tab) activeTab = prefs.tab;
+    } catch (e) { /* storage unavailable */ }
+  }
+  function savePrefs() {
+    try {
+      localStorage.setItem('esphome-bluetooth', JSON.stringify({ minRssi: $('minRssi').value, onlyThings: $('onlyThings').checked, strongestOnly: $('strongestOnly').checked, tab: activeTab }));
+    } catch (e) { /* storage unavailable */ }
+  }
+  function showTab(tab) {
+    activeTab = tab;
+    document.querySelectorAll('nav button').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+    document.querySelectorAll('main > section').forEach(s => s.classList.toggle('hidden', s.id !== 'tab-' + tab));
+    savePrefs();
+    render();
+  }
+  document.querySelectorAll('nav button').forEach(b => b.onclick = () => showTab(b.dataset.tab));
+  ['minRssi', 'onlyThings', 'strongestOnly'].forEach(id => $(id).addEventListener('input', () => {
+    $('minRssiValue').textContent = $('minRssi').value;
+    savePrefs();
+    if (data) renderMap();
+  }));
+  $('search').addEventListener('input', () => draw());
+  ['deviceSearch', 'deviceOnlyThings'].forEach(id => $(id).addEventListener('input', () => render()));
+
+  loadPrefs();
+  $('minRssiValue').textContent = $('minRssi').value;
+  showTab(activeTab);
+  poll();
+  setInterval(poll, POLL_MS);
+})();
+</script>
+</body>
+</html>

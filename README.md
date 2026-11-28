@@ -265,10 +265,12 @@ for other Bluetooth devices such as BTHome sensors, Shelly BLU, Airthings etc.
 See https://www.openhab.org/addons/bindings/bluetooth/ for a list of OH supported devices.
 
 Both advertisement-only devices (beacons, BTHome sensors, ...) and connectable GATT devices are supported. For
-connectable devices the binding will pick the ESPHome proxy currently reporting the strongest RSSI for the target
-device and lock the connection to that proxy for its whole lifetime, so RSSI fluctuations on other proxies will
-not cause the connection to hop between ESPs mid-session. If the chosen proxy goes offline, the BLE device is
-notified so the child handler can attempt to reconnect via another proxy.
+connectable devices the binding picks the proxy with the strongest RSSI for the target device that has a free
+connection slot (proxies within 10 dB of the strongest are considered), and locks the connection to that proxy for its
+whole lifetime, so RSSI fluctuations on other proxies will not cause the connection to hop between ESPs mid-session.
+If a proxy refuses the connection or cannot reach the device, the next proxy is tried; if all are full, the binding
+waits up to 20 seconds for a free slot. If the chosen proxy goes offline, the BLE device is notified so the child
+handler can attempt to reconnect via another proxy.
 
 The Bluetooth proxy bridge is configured via the Bluetooth binding in MainUI (or via `.things` file configuration).
 
@@ -306,6 +308,25 @@ Bridge bluetooth:esphome:proxy "ESPHome BLE Advertisement listener" [backgroundD
 
 > **NOTE:** Set backgroundDiscovery to true if you want to automatically add discovered devices to the inbox. If not use
 > manual scanning from the inbox.
+
+### Bluetooth status page
+
+The binding serves a status page of the Bluetooth proxies at `http://<openhab-host>:8080/esphome/bluetooth/`,
+modelled on Home Assistant's Bluetooth visualization. In MainUI, the proxy bridge Thing links to it under
+*Information → Thing Type*, and its `statusPage` property holds the path.
+
+- **Visualization**: a network map with openHAB in the centre, the ESPHome proxies around it and the Bluetooth devices
+  they hear. Edges are coloured by RSSI (devices with an openHAB Thing only), connected devices are highlighted, and
+  each proxy shows its used and free connection slots. Filter by minimum RSSI, devices with a Thing, or search.
+- **Advertisement monitor**: every device heard in the last 10 minutes, with its name, manufacturer, Thing and RSSI
+  per proxy.
+- **Connection monitor**: the connection slots in use on each proxy, the devices openHAB connected to in the last
+  24 hours, and recent connection events (connecting, refused for lack of a free slot, failover, disconnects).
+- **Proxies**: connection slots, devices heard and status per ESPHome device.
+
+The page refreshes every 5 seconds. It is read-only and, like other add-on pages, not behind the openHAB login. Its
+data is also available as JSON at `/esphome/bluetooth/api/status`. History is kept in memory and starts over when the
+binding restarts. The page works on openHAB 4.2 and 5.x.
 
 ## Serial proxy support
 

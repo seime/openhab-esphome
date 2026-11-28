@@ -7,7 +7,8 @@
 
 	<bridge-type id="esphome">
 		<label>ESPHome Bluetooth proxy</label>
-		<description>ESPHome Bluetooth Proxy for beacons. Uses any registered ESPHome device with bluetooth proxy enabled</description>
+		<description><![CDATA[ESPHome Bluetooth Proxy for beacons. Uses any registered ESPHome device with bluetooth proxy enabled.<br/>
+<a class="external" href="/esphome/bluetooth/" target="_blank">Open the Bluetooth status page</a> (proxies, connection slots, devices in range and recent connections).]]></description>
 		<config-description>
 		</config-description>
 	</bridge-type>
