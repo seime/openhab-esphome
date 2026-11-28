@@ -31,6 +31,7 @@ import io.esphome.api.*;
 import no.seime.openhab.binding.esphome.internal.BindingConstants;
 import no.seime.openhab.binding.esphome.internal.MonitoredCompositeExecutorService;
 import no.seime.openhab.binding.esphome.internal.bluetooth.BluetoothConnectionHistory.EventType;
+import no.seime.openhab.binding.esphome.internal.bluetooth.web.BluetoothStatusPage;
 import no.seime.openhab.binding.esphome.internal.handler.ESPHomeHandler;
 
 @NonNullByDefault
@@ -47,6 +48,9 @@ public class ESPHomeBluetoothProxyHandler extends AbstractBluetoothBridgeHandler
             BluetoothGATTErrorResponse.class, BluetoothGATTWriteResponse.class, BluetoothGATTNotifyResponse.class,
             BluetoothDevicePairingResponse.class, BluetoothDeviceUnpairingResponse.class,
             BluetoothDeviceClearCacheResponse.class, BluetoothScannerStateResponse.class);
+
+    /** Thing property with the path of the Bluetooth status page. */
+    public static final String PROPERTY_STATUS_PAGE = "statusPage";
 
     private final ThingRegistry thingRegistry;
 
@@ -142,6 +146,7 @@ public class ESPHomeBluetoothProxyHandler extends AbstractBluetoothBridgeHandler
     @Override
     public void initialize() {
         super.initialize();
+        updateProperty(PROPERTY_STATUS_PAGE, BluetoothStatusPage.PATH + "/");
         updateStatus(ThingStatus.UNKNOWN, ThingStatusDetail.NONE, "Looking for BLE enabled ESPHome devices");
 
         registrationFuture = executor.scheduleWithFixedDelay(this::updateESPHomeDeviceList, 0, 5, TimeUnit.SECONDS);
