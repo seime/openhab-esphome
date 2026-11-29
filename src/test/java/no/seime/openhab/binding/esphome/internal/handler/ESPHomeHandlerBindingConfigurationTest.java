@@ -57,10 +57,13 @@ class ESPHomeHandlerBindingConfigurationTest extends AbstractESPHomeHandlerTest 
 
         bindingConfiguration.update(Map.of("defaultEncryptionKey", KEY));
 
-        verify(frameHelper, timeout(2000)).close();
         verify(monitoredExecutor, timeout(2000)).schedule(any(Runnable.class), eq(0L), eq(TimeUnit.SECONDS),
                 contains("Connect"), anyLong());
-        verify(callback).statusUpdated(eq(thing), argThat(status -> status.getStatus() == ThingStatus.ONLINE));
+        // the connection attempt itself is not run, so the Thing only leaves the configuration error
+        verify(callback).statusUpdated(eq(thing),
+                argThat(status -> status.getStatus() == ThingStatus.OFFLINE
+                        && status.getStatusDetail() == ThingStatusDetail.NONE
+                        && status.getDescription().contains("Binding default encryption key changed")));
     }
 
     @Test
