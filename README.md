@@ -313,13 +313,22 @@ Bridge bluetooth:esphome:proxy "ESPHome BLE Advertisement listener" [backgroundD
 
 The binding serves a status page of the Bluetooth proxies at `http://<openhab-host>:8080/esphome/bluetooth/`,
 modelled on Home Assistant's Bluetooth visualization. In MainUI, the proxy bridge Thing links to it under
-*Information → Thing Type*, and its `statusPage` property holds the path.
+*Information → Thing Type*, and its `statusPage` property holds the path. While a proxy bridge exists, the page is
+also listed as the *ESPHome Bluetooth* tile under MainUI's *Other apps*: open the panel with the right-most icon at
+the top right of the home page.
+
+<img src="bluetooth_status_tile.png" alt="The ESPHome Bluetooth tile in MainUI's Other apps panel" width="250"/>
+
+![Bluetooth status page, visualization](bluetooth_status_visualization.png)
 
 - **Visualization**: a network map with openHAB in the centre, the ESPHome proxies around it and the Bluetooth devices
   they hear. Edges are coloured by RSSI (devices with an openHAB Thing only), connected devices are highlighted, and
   each proxy shows its used and free connection slots. Filter by minimum RSSI, devices with a Thing, or search.
 - **Advertisement monitor**: every device heard in the last 10 minutes, with its name, manufacturer, Thing and RSSI
   per proxy.
+
+  ![Bluetooth status page, advertisement monitor](bluetooth_status_advertisements.png)
+
 - **Connection monitor**: the connection slots in use on each proxy, the devices openHAB connected to in the last
   24 hours, and recent connection events (connecting, refused for lack of a free slot, failover, disconnects).
 - **Proxies**: connection slots, devices heard and status per ESPHome device.
