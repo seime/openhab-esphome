@@ -27,6 +27,8 @@ import org.openhab.core.thing.*;
 import org.openhab.core.thing.binding.BaseThingHandlerFactory;
 import org.openhab.core.thing.binding.ThingHandler;
 import org.openhab.core.thing.binding.ThingHandlerFactory;
+import org.openhab.core.ui.tiles.ExternalServiceTile;
+import org.openhab.core.ui.tiles.Tile;
 import org.osgi.framework.FrameworkUtil;
 import org.osgi.framework.ServiceRegistration;
 import org.osgi.service.component.ComponentContext;
@@ -45,6 +47,7 @@ import no.seime.openhab.binding.esphome.internal.ESPHomeVersionService;
 import no.seime.openhab.binding.esphome.internal.FirmwareUpgradeService;
 import no.seime.openhab.binding.esphome.internal.MonitoredCompositeExecutorService;
 import no.seime.openhab.binding.esphome.internal.bluetooth.ESPHomeBluetoothProxyHandler;
+import no.seime.openhab.binding.esphome.internal.bluetooth.web.BluetoothStatusPage;
 import no.seime.openhab.binding.esphome.internal.comm.ConnectionSelector;
 import no.seime.openhab.binding.esphome.internal.discovery.ESPHomeMDNSHostnameResolver;
 import no.seime.openhab.binding.esphome.internal.message.statesubscription.ESPHomeEventSubscriber;
@@ -132,6 +135,7 @@ public class ESPHomeHandlerFactory extends BaseThingHandlerFactory {
             ESPHomeBluetoothProxyHandler handler = new ESPHomeBluetoothProxyHandler((Bridge) thing, thingRegistry,
                     scheduler);
             registerBluetoothAdapter(handler);
+            registerStatusTile();
             return handler;
         }
 
@@ -234,6 +238,7 @@ public class ESPHomeHandlerFactory extends BaseThingHandlerFactory {
     protected void deactivate(ComponentContext componentContext) {
         connectionSelector.stop();
         versionService.stop();
+        unregisterStatusTile();
         scheduler.shutdown();
 
         try {
@@ -246,10 +251,35 @@ public class ESPHomeHandlerFactory extends BaseThingHandlerFactory {
     }
 
     private final Map<ThingUID, ServiceRegistration<?>> serviceRegs = new HashMap<>();
+    private @Nullable ServiceRegistration<?> statusTileReg;
 
     private synchronized void registerBluetoothAdapter(BluetoothAdapter adapter) {
         serviceRegs.put(adapter.getUID(),
                 bundleContext.registerService(BluetoothAdapter.class.getName(), adapter, new Hashtable<>()));
+    }
+
+    /**
+     * Links the Bluetooth status page from MainUI's "Other apps" panel while there is a Bluetooth proxy bridge.
+     */
+    private synchronized void registerStatusTile() {
+        if (statusTileReg == null) {
+            Tile tile = new ExternalServiceTile.TileBuilder().withName(BluetoothStatusPage.TILE_NAME)
+                    .withUrl(BluetoothStatusPage.PATH + "/").withImageUrl(BluetoothStatusPage.TILE_IMAGE_URL)
+                    .withOverlay("").build();
+            statusTileReg = bundleContext.registerService(Tile.class, tile, null);
+        }
+    }
+
+    private synchronized void unregisterStatusTile() {
+        ServiceRegistration<?> reg = statusTileReg;
+        statusTileReg = null;
+        if (reg != null) {
+            try {
+                reg.unregister();
+            } catch (IllegalStateException e) {
+                // already unregistered when the bundle stopped
+            }
+        }
     }
 
     @Override
@@ -260,6 +290,9 @@ public class ESPHomeHandlerFactory extends BaseThingHandlerFactory {
             ServiceRegistration<?> serviceReg = serviceRegs.remove(uid);
             if (serviceReg != null) {
                 serviceReg.unregister();
+            }
+            if (serviceRegs.isEmpty()) {
+                unregisterStatusTile();
             }
         }
         super.removeHandler(thingHandler);

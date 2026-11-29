@@ -43,6 +43,16 @@ public class BluetoothStatusPageTest {
     }
 
     @Test
+    void servesTheTileImage() {
+        BluetoothStatusPage.Response response = page.handle("GET", "/tile.svg");
+
+        assertEquals(200, response.status());
+        assertEquals("image/svg+xml", response.contentType());
+        assertTrue(body(response).startsWith("<svg"));
+        assertEquals(BluetoothStatusPage.PATH + "/tile.svg", BluetoothStatusPage.TILE_IMAGE_URL);
+    }
+
+    @Test
     void redirectsTheBarePathToTrailingSlash() {
         BluetoothStatusPage.Response response = page.handle("GET", null);
 

@@ -33,8 +33,15 @@ public class BluetoothStatusPage {
     public static final String SERVLET_NAME = "ESPHome Bluetooth status";
     public static final String SERVLET_PATTERN = PATH + "/*";
 
+    /** Name of the tile that links the page from MainUI's "Other apps" panel. */
+    public static final String TILE_NAME = "ESPHome Bluetooth";
+    static final String TILE_IMAGE_PATH = "/tile.svg";
+    /** Image of the tile. */
+    public static final String TILE_IMAGE_URL = PATH + TILE_IMAGE_PATH;
+
     static final String STATUS_PATH = "/api/status";
     private static final String PAGE_RESOURCE = "/web/bluetooth/index.html";
+    private static final String TILE_IMAGE_RESOURCE = "/web/bluetooth/tile.svg";
 
     /**
      * What to send back.
@@ -73,7 +80,10 @@ public class BluetoothStatusPage {
             return new Response(302, "", new byte[0], PATH + "/");
         }
         if ("/".equals(pathInfo) || "/index.html".equals(pathInfo)) {
-            return page();
+            return resource(PAGE_RESOURCE, "text/html;charset=utf-8");
+        }
+        if (TILE_IMAGE_PATH.equals(pathInfo)) {
+            return resource(TILE_IMAGE_RESOURCE, "image/svg+xml");
         }
         if (STATUS_PATH.equals(pathInfo)) {
             return new Response(200, "application/json;charset=utf-8",
@@ -82,12 +92,12 @@ public class BluetoothStatusPage {
         return Response.error(404);
     }
 
-    private Response page() {
-        try (InputStream page = BluetoothStatusPage.class.getResourceAsStream(PAGE_RESOURCE)) {
-            if (page == null) {
+    private Response resource(String resource, String contentType) {
+        try (InputStream content = BluetoothStatusPage.class.getResourceAsStream(resource)) {
+            if (content == null) {
                 return Response.error(404);
             }
-            return new Response(200, "text/html;charset=utf-8", page.readAllBytes(), "");
+            return new Response(200, contentType, content.readAllBytes(), "");
         } catch (IOException e) {
             return Response.error(500);
         }
