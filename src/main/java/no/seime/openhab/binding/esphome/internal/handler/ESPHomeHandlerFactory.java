@@ -66,6 +66,8 @@ public class ESPHomeHandlerFactory extends BaseThingHandlerFactory {
 
     private final BindingConfiguration bindingConfiguration = new BindingConfiguration();
 
+    private static final int CORE_POOL_SIZE = 2;
+
     private final AtomicLong threadCounter = new AtomicLong(0);
 
     private final ESPChannelTypeProvider dynamicChannelTypeProvider;
@@ -80,6 +82,7 @@ public class ESPHomeHandlerFactory extends BaseThingHandlerFactory {
     private final AudioHTTPServer audioHTTPServer;
     private final NetworkAddressService networkAddressService;
     private MonitoredCompositeExecutorService scheduler;
+    private ThreadPoolExecutor threadPoolExecutor;
     private final ESPHomeSerialPortProvider serialPortProvider;
     private KeySequentialExecutor packetExecutor;
     private ConnectionSelector connectionSelector;
@@ -148,17 +151,6 @@ public class ESPHomeHandlerFactory extends BaseThingHandlerFactory {
 
         try {
 
-            // Read configuration
-            int maxPoolSize = Runtime.getRuntime().availableProcessors() * 2;
-            if (properties.get("maxPoolSize") != null) {
-                try {
-                    maxPoolSize = Integer.parseInt(properties.get("maxPoolSize").toString());
-                } catch (NumberFormatException e) {
-                    logger.warn("Invalid maxPoolSize property '{}', using default {}", properties.get("maxPoolSize"),
-                            maxPoolSize);
-                }
-            }
-
             // Thread pool setup
             ScheduledExecutorService scheduledExecutorService = Executors.newScheduledThreadPool(1, r -> {
                 Thread t = new Thread(r);
@@ -167,8 +159,9 @@ public class ESPHomeHandlerFactory extends BaseThingHandlerFactory {
                 return t;
             });
 
-            ThreadPoolExecutor threadPoolExecutor = new ThreadPoolExecutor(2, maxPoolSize, 120L, TimeUnit.SECONDS,
-                    new LinkedBlockingQueue<>(1000), r -> {
+            Map<String, Object> configuration = FrameworkUtil.asMap(properties);
+            threadPoolExecutor = new ThreadPoolExecutor(CORE_POOL_SIZE, parseMaxPoolSize(configuration), 120L,
+                    TimeUnit.SECONDS, new LinkedBlockingQueue<>(1000), r -> {
                         long currentCount = threadCounter.incrementAndGet();
                         logger.debug("Creating new worker thread {} for scheduler", currentCount);
                         Thread t = new Thread(r);
@@ -190,7 +183,7 @@ public class ESPHomeHandlerFactory extends BaseThingHandlerFactory {
             connectionSelector.start();
             versionService.start();
 
-            applyConfiguration(FrameworkUtil.asMap(properties));
+            applyConfiguration(configuration);
         } catch (IOException e) {
             throw new RuntimeException("Failed to initialize ESPHome binding", e);
         }
@@ -198,7 +191,31 @@ public class ESPHomeHandlerFactory extends BaseThingHandlerFactory {
 
     @Modified
     protected void modified(Map<String, Object> properties) {
+        int maxPoolSize = parseMaxPoolSize(properties);
+        if (maxPoolSize != threadPoolExecutor.getMaximumPoolSize()) {
+            logger.debug("Changing maximum thread pool size from {} to {}", threadPoolExecutor.getMaximumPoolSize(),
+                    maxPoolSize);
+            threadPoolExecutor.setMaximumPoolSize(maxPoolSize);
+        }
         applyConfiguration(properties);
+    }
+
+    private int parseMaxPoolSize(Map<String, ?> properties) {
+        int maxPoolSize = Runtime.getRuntime().availableProcessors() * 2;
+        Object property = properties.get("maxPoolSize");
+        if (property != null) {
+            try {
+                maxPoolSize = Integer.parseInt(property.toString().trim());
+            } catch (NumberFormatException e) {
+                logger.warn("Invalid maxPoolSize property '{}', using default {}", property, maxPoolSize);
+            }
+        }
+        if (maxPoolSize < CORE_POOL_SIZE) {
+            logger.warn("maxPoolSize {} is below the minimum of {}, using {}", maxPoolSize, CORE_POOL_SIZE,
+                    CORE_POOL_SIZE);
+            maxPoolSize = CORE_POOL_SIZE;
+        }
+        return maxPoolSize;
     }
 
     private void applyConfiguration(Map<String, ?> properties) {

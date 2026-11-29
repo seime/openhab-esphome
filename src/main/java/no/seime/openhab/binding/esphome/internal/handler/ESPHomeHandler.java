@@ -82,6 +82,8 @@ public class ESPHomeHandler extends BaseThingHandler
     private final @Nullable ManagedThingProvider managedThingProvider;
     private boolean provisioningConnection;
     private boolean provisioningKeyPending;
+    // the binding default encryption key when the last connection attempt chose its key
+    private @Nullable String defaultEncryptionKeyInUse;
     private long connectionGeneration;
     private long connectionTimeoutGeneration;
 
@@ -188,6 +190,7 @@ public class ESPHomeHandler extends BaseThingHandler
             logPrefix = String.format("%s", config.logPrefix); // To avoid nullness warning
         }
 
+        defaultEncryptionKeyInUse = bindingConfiguration.getDefaultEncryptionKey();
         versionService.addListener(this);
         bindingConfiguration.addListener(this);
 
@@ -266,8 +269,36 @@ public class ESPHomeHandler extends BaseThingHandler
 
     @Override
     public void onBindingConfigurationChanged() {
-        // a changed audio base URL may allow or prevent registering audio sinks; refresh off the configuration thread
-        executorService.execute(() -> runIfConnected(this::refreshAudioServices));
+        // handle off the configuration thread, connecting holds the connection lock
+        executorService.execute(() -> {
+            reconnectIfDefaultEncryptionKeyChanged();
+            // a changed audio base URL may allow or prevent registering audio sinks
+            runIfConnected(this::refreshAudioServices);
+        });
+    }
+
+    /**
+     * Reconnects with the changed binding default encryption key if the Thing does not configure its own key.
+     */
+    private void reconnectIfDefaultEncryptionKeyChanged() {
+        synchronized (connectionStateLock) {
+            String defaultEncryptionKey = bindingConfiguration.getDefaultEncryptionKey();
+            if (disposed || StringUtils.isNotBlank(config.encryptionKey)
+                    || Objects.equals(defaultEncryptionKey, defaultEncryptionKeyInUse)) {
+                return;
+            }
+            if (provisioningKeyPending) {
+                // the Thing gets its own key once adoption completes
+                logger.debug("[{}] Binding default encryption key changed during adoption, not reconnecting",
+                        logPrefix);
+                return;
+            }
+            logger.info("[{}] Binding default encryption key changed, reconnecting", logPrefix);
+            defaultEncryptionKeyInUse = defaultEncryptionKey;
+            handleDisconnection(ThingStatusDetail.NONE, "Binding default encryption key changed");
+            exponentialBackoff.reset();
+            scheduleConnect(0);
+        }
     }
 
     private void refreshAudioServices() {
@@ -313,6 +344,7 @@ public class ESPHomeHandler extends BaseThingHandler
                 provisioningConnection = false;
                 provisioningKeyPending = false;
                 String encryptionKey = config.encryptionKey;
+                defaultEncryptionKeyInUse = bindingConfiguration.getDefaultEncryptionKey();
                 if (StringUtils.isBlank(encryptionKey)) {
                     encryptionKey = StringUtils.defaultString(bindingConfiguration.getDefaultEncryptionKey());
                 }
