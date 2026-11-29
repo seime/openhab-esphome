@@ -17,7 +17,6 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicLong;
 
-import org.apache.commons.lang3.StringUtils;
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.binding.bluetooth.BluetoothAdapter;
 import org.openhab.core.audio.AudioHTTPServer;
@@ -28,16 +27,19 @@ import org.openhab.core.thing.*;
 import org.openhab.core.thing.binding.BaseThingHandlerFactory;
 import org.openhab.core.thing.binding.ThingHandler;
 import org.openhab.core.thing.binding.ThingHandlerFactory;
+import org.osgi.framework.FrameworkUtil;
 import org.osgi.framework.ServiceRegistration;
 import org.osgi.service.component.ComponentContext;
 import org.osgi.service.component.annotations.Activate;
 import org.osgi.service.component.annotations.Component;
+import org.osgi.service.component.annotations.Modified;
 import org.osgi.service.component.annotations.Reference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.jano7.executor.KeySequentialExecutor;
 
+import no.seime.openhab.binding.esphome.internal.BindingConfiguration;
 import no.seime.openhab.binding.esphome.internal.BindingConstants;
 import no.seime.openhab.binding.esphome.internal.ESPHomeVersionService;
 import no.seime.openhab.binding.esphome.internal.FirmwareUpgradeService;
@@ -62,8 +64,9 @@ public class ESPHomeHandlerFactory extends BaseThingHandlerFactory {
     private static final Set<ThingTypeUID> SUPPORTED_THING_TYPES_UIDS = Set.of(BindingConstants.THING_TYPE_DEVICE,
             BindingConstants.THING_TYPE_BLE_PROXY, BindingConstants.THING_TYPE_DEVICE_BUILDER);
 
-    private @Nullable String bindingPropertyDefaultEncryptionKey;
-    private @Nullable String bindingPropertyAudioBaseUrl;
+    private final BindingConfiguration bindingConfiguration = new BindingConfiguration();
+
+    private static final int CORE_POOL_SIZE = 2;
 
     private final AtomicLong threadCounter = new AtomicLong(0);
 
@@ -79,11 +82,12 @@ public class ESPHomeHandlerFactory extends BaseThingHandlerFactory {
     private final AudioHTTPServer audioHTTPServer;
     private final NetworkAddressService networkAddressService;
     private MonitoredCompositeExecutorService scheduler;
+    private ThreadPoolExecutor threadPoolExecutor;
     private final ESPHomeSerialPortProvider serialPortProvider;
     private KeySequentialExecutor packetExecutor;
     private ConnectionSelector connectionSelector;
     private ESPHomeVersionService versionService;
-    public FirmwareUpgradeService firmwareUpgradeService;
+    public final FirmwareUpgradeService firmwareUpgradeService = new FirmwareUpgradeService(bindingConfiguration);
 
     private final Map<ThingUID, ESPHomeHandler> esphomeHandlers = new ConcurrentHashMap<>();
 
@@ -119,9 +123,9 @@ public class ESPHomeHandlerFactory extends BaseThingHandlerFactory {
         if (BindingConstants.THING_TYPE_DEVICE.equals(thingTypeUID)) {
             ESPHomeHandler handler = new ESPHomeHandler(thing, connectionSelector, dynamicChannelTypeProvider,
                     stateDescriptionProvider, eventSubscriber, scheduler, packetExecutor, eventPublisher,
-                    bindingPropertyDefaultEncryptionKey, bindingPropertyAudioBaseUrl, getBundleContext(),
-                    versionService, firmwareUpgradeService, mdnsHostnameResolver, audioHTTPServer,
-                    networkAddressService, managedThingProvider, serialPortProvider);
+                    bindingConfiguration, getBundleContext(), versionService, firmwareUpgradeService,
+                    mdnsHostnameResolver, audioHTTPServer, networkAddressService, managedThingProvider,
+                    serialPortProvider);
             esphomeHandlers.put(thing.getUID(), handler);
             return handler;
         } else if (BindingConstants.THING_TYPE_BLE_PROXY.equals(thingTypeUID)) {
@@ -147,37 +151,6 @@ public class ESPHomeHandlerFactory extends BaseThingHandlerFactory {
 
         try {
 
-            // Read configuration
-            int maxPoolSize = Runtime.getRuntime().availableProcessors() * 2;
-            if (properties.get("maxPoolSize") != null) {
-                try {
-                    maxPoolSize = Integer.parseInt(properties.get("maxPoolSize").toString());
-                } catch (NumberFormatException e) {
-                    logger.warn("Invalid maxPoolSize property '{}', using default {}", properties.get("maxPoolSize"),
-                            maxPoolSize);
-                }
-            }
-
-            bindingPropertyDefaultEncryptionKey = StringUtils
-                    .trimToNull((String) properties.get("defaultEncryptionKey"));
-            if (bindingPropertyDefaultEncryptionKey != null) {
-                logger.info(
-                        "Found binding default encryption key for ESPHome devices, will use if not configured on thing");
-            }
-
-            bindingPropertyAudioBaseUrl = StringUtils.trimToNull((String) properties.get("audioBaseUrl"));
-            if (bindingPropertyAudioBaseUrl == null) {
-                bindingPropertyAudioBaseUrl = StringUtils.trimToNull((String) properties.get("defaultAudioBaseUrl"));
-            }
-            if (bindingPropertyAudioBaseUrl != null) {
-                logger.debug("Found binding audio base URL for ESPHome devices: {}", bindingPropertyAudioBaseUrl);
-            }
-
-            String bindingPropertyEspHomeExecutable = StringUtils
-                    .trimToNull((String) properties.get("esphomeExecutable"));
-            String bindingPropertyEspHomeUpgradeExecutable = StringUtils
-                    .trimToNull((String) properties.get("esphomeUpgradeExecutable"));
-
             // Thread pool setup
             ScheduledExecutorService scheduledExecutorService = Executors.newScheduledThreadPool(1, r -> {
                 Thread t = new Thread(r);
@@ -186,8 +159,9 @@ public class ESPHomeHandlerFactory extends BaseThingHandlerFactory {
                 return t;
             });
 
-            ThreadPoolExecutor threadPoolExecutor = new ThreadPoolExecutor(2, maxPoolSize, 120L, TimeUnit.SECONDS,
-                    new LinkedBlockingQueue<>(1000), r -> {
+            Map<String, Object> configuration = FrameworkUtil.asMap(properties);
+            threadPoolExecutor = new ThreadPoolExecutor(CORE_POOL_SIZE, parseMaxPoolSize(configuration), 120L,
+                    TimeUnit.SECONDS, new LinkedBlockingQueue<>(1000), r -> {
                         long currentCount = threadCounter.incrementAndGet();
                         logger.debug("Creating new worker thread {} for scheduler", currentCount);
                         Thread t = new Thread(r);
@@ -206,15 +180,53 @@ public class ESPHomeHandlerFactory extends BaseThingHandlerFactory {
 
             versionService = new ESPHomeVersionService(scheduler);
 
-            firmwareUpgradeService = new FirmwareUpgradeService();
-
             connectionSelector.start();
             versionService.start();
 
-            firmwareUpgradeService.setBindingPropertyEspHomeExecutable(bindingPropertyEspHomeExecutable);
-            firmwareUpgradeService.setBindingPropertyEspHomeUpgradeExecutable(bindingPropertyEspHomeUpgradeExecutable);
+            applyConfiguration(configuration);
         } catch (IOException e) {
             throw new RuntimeException("Failed to initialize ESPHome binding", e);
+        }
+    }
+
+    @Modified
+    protected void modified(Map<String, Object> properties) {
+        int maxPoolSize = parseMaxPoolSize(properties);
+        if (maxPoolSize != threadPoolExecutor.getMaximumPoolSize()) {
+            logger.debug("Changing maximum thread pool size from {} to {}", threadPoolExecutor.getMaximumPoolSize(),
+                    maxPoolSize);
+            threadPoolExecutor.setMaximumPoolSize(maxPoolSize);
+        }
+        applyConfiguration(properties);
+    }
+
+    private int parseMaxPoolSize(Map<String, ?> properties) {
+        int maxPoolSize = Runtime.getRuntime().availableProcessors() * 2;
+        Object property = properties.get("maxPoolSize");
+        if (property != null) {
+            try {
+                maxPoolSize = Integer.parseInt(property.toString().trim());
+            } catch (NumberFormatException e) {
+                logger.warn("Invalid maxPoolSize property '{}', using default {}", property, maxPoolSize);
+            }
+        }
+        if (maxPoolSize < CORE_POOL_SIZE) {
+            logger.warn("maxPoolSize {} is below the minimum of {}, using {}", maxPoolSize, CORE_POOL_SIZE,
+                    CORE_POOL_SIZE);
+            maxPoolSize = CORE_POOL_SIZE;
+        }
+        return maxPoolSize;
+    }
+
+    private void applyConfiguration(Map<String, ?> properties) {
+        bindingConfiguration.update(properties);
+        if (bindingConfiguration.getDefaultEncryptionKey() != null) {
+            logger.info(
+                    "Found binding default encryption key for ESPHome devices, will use if not configured on thing");
+        }
+        if (bindingConfiguration.getAudioBaseUrl() != null) {
+            logger.debug("Found binding audio base URL for ESPHome devices: {}",
+                    bindingConfiguration.getAudioBaseUrl());
         }
     }
 

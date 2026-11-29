@@ -69,7 +69,8 @@ import no.seime.openhab.binding.esphome.internal.serial.ESPHomeSerialPortProvide
  * @author Arne Seime - Initial contribution
  */
 @NonNullByDefault
-public class ESPHomeHandler extends BaseThingHandler implements CommunicationListener, ESPHomeVersionListener {
+public class ESPHomeHandler extends BaseThingHandler
+        implements CommunicationListener, ESPHomeVersionListener, BindingConfiguration.Listener {
 
     private static final int API_VERSION_MAJOR = 1;
     private static final int API_VERSION_MINOR = 14;
@@ -81,6 +82,8 @@ public class ESPHomeHandler extends BaseThingHandler implements CommunicationLis
     private final @Nullable ManagedThingProvider managedThingProvider;
     private boolean provisioningConnection;
     private boolean provisioningKeyPending;
+    // the binding default encryption key when the last connection attempt chose its key
+    private @Nullable String defaultEncryptionKeyInUse;
     private long connectionGeneration;
     private long connectionTimeoutGeneration;
 
@@ -94,8 +97,7 @@ public class ESPHomeHandler extends BaseThingHandler implements CommunicationLis
     private final MonitoredCompositeExecutorService executorService;
     private final KeySequentialExecutor packetProcessor;
     private final HomeAssistantBridge homeAssistantBridge;
-    @Nullable
-    private final String bindingPropertyDefaultEncryptionKey;
+    private final BindingConfiguration bindingConfiguration;
     private final BundleContext bundleContext;
     private final ESPHomeVersionService versionService;
     private final FirmwareUpgradeService firmwareUpgradeService;
@@ -147,11 +149,11 @@ public class ESPHomeHandler extends BaseThingHandler implements CommunicationLis
             ESPChannelTypeProvider dynamicChannelTypeProvider, ESPStateDescriptionProvider stateDescriptionProvider,
             ESPHomeEventSubscriber eventSubscriber, MonitoredCompositeExecutorService executorService,
             KeySequentialExecutor packetProcessor, EventPublisher eventPublisher,
-            @Nullable String bindingPropertyDefaultEncryptionKey, @Nullable String bindingPropertyAudioBaseUrl,
-            BundleContext bundleContext, ESPHomeVersionService versionService,
-            FirmwareUpgradeService firmwareUpgradeService, ESPHomeMDNSHostnameResolver mdnsHostnameResolver,
-            AudioHTTPServer audioHTTPServer, NetworkAddressService networkAddressService,
-            @Nullable ManagedThingProvider managedThingProvider, ESPHomeSerialPortProvider serialPortProvider) {
+            BindingConfiguration bindingConfiguration, BundleContext bundleContext,
+            ESPHomeVersionService versionService, FirmwareUpgradeService firmwareUpgradeService,
+            ESPHomeMDNSHostnameResolver mdnsHostnameResolver, AudioHTTPServer audioHTTPServer,
+            NetworkAddressService networkAddressService, @Nullable ManagedThingProvider managedThingProvider,
+            ESPHomeSerialPortProvider serialPortProvider) {
         super(thing);
         this.managedThingProvider = managedThingProvider;
         this.connectionSelector = connectionSelector;
@@ -162,14 +164,14 @@ public class ESPHomeHandler extends BaseThingHandler implements CommunicationLis
         this.executorService = executorService;
         this.packetProcessor = packetProcessor;
         this.homeAssistantBridge = new HomeAssistantBridge(this, eventPublisher, eventSubscriber);
-        this.bindingPropertyDefaultEncryptionKey = bindingPropertyDefaultEncryptionKey;
+        this.bindingConfiguration = bindingConfiguration;
         this.bundleContext = bundleContext;
         this.versionService = versionService;
         this.firmwareUpgradeService = firmwareUpgradeService;
         this.connectionTargetResolver = new ConnectionTargetResolver(mdnsHostnameResolver);
         this.serialPortProvider = serialPortProvider;
         this.audioManager = new DeviceAudioManager(this, bundleContext, audioHTTPServer, networkAddressService,
-                bindingPropertyAudioBaseUrl, () -> config != null && config.voiceDialog, this::runIfConnected);
+                bindingConfiguration, () -> config != null && config.voiceDialog, this::runIfConnected);
 
         this.entityMessageHandlers = new EntityMessageHandlers(this);
         registerControlMessageHandlers();
@@ -188,7 +190,9 @@ public class ESPHomeHandler extends BaseThingHandler implements CommunicationLis
             logPrefix = String.format("%s", config.logPrefix); // To avoid nullness warning
         }
 
+        defaultEncryptionKeyInUse = bindingConfiguration.getDefaultEncryptionKey();
         versionService.addListener(this);
+        bindingConfiguration.addListener(this);
 
         if (config.deepSleep) {
             if (config.deepSleepAssumeOnline) {
@@ -215,6 +219,7 @@ public class ESPHomeHandler extends BaseThingHandler implements CommunicationLis
             disposed = true;
             connectionGeneration++;
             versionService.removeListener(this);
+            bindingConfiguration.removeListener(this);
             eventSubscriber.removeEventSubscriptions(this);
             stateDescriptionProvider.removeDescriptionsForThing(thing.getUID());
             setUndefToAllChannels();
@@ -262,6 +267,40 @@ public class ESPHomeHandler extends BaseThingHandler implements CommunicationLis
         super.handleRemoval();
     }
 
+    @Override
+    public void onBindingConfigurationChanged() {
+        // handle off the configuration thread, connecting holds the connection lock
+        executorService.execute(() -> {
+            reconnectIfDefaultEncryptionKeyChanged();
+            // a changed audio base URL may allow or prevent registering audio sinks
+            runIfConnected(this::refreshAudioServices);
+        });
+    }
+
+    /**
+     * Reconnects with the changed binding default encryption key if the Thing does not configure its own key.
+     */
+    private void reconnectIfDefaultEncryptionKeyChanged() {
+        synchronized (connectionStateLock) {
+            String defaultEncryptionKey = bindingConfiguration.getDefaultEncryptionKey();
+            if (disposed || StringUtils.isNotBlank(config.encryptionKey)
+                    || Objects.equals(defaultEncryptionKey, defaultEncryptionKeyInUse)) {
+                return;
+            }
+            if (provisioningKeyPending) {
+                // the Thing gets its own key once adoption completes
+                logger.debug("[{}] Binding default encryption key changed during adoption, not reconnecting",
+                        logPrefix);
+                return;
+            }
+            logger.info("[{}] Binding default encryption key changed, reconnecting", logPrefix);
+            defaultEncryptionKeyInUse = defaultEncryptionKey;
+            handleDisconnection(ThingStatusDetail.NONE, "Binding default encryption key changed");
+            exponentialBackoff.reset();
+            scheduleConnect(0);
+        }
+    }
+
     private void refreshAudioServices() {
         audioManager.refresh(interrogated && !disposed && connectionState == ConnectionState.CONNECTED);
     }
@@ -305,8 +344,9 @@ public class ESPHomeHandler extends BaseThingHandler implements CommunicationLis
                 provisioningConnection = false;
                 provisioningKeyPending = false;
                 String encryptionKey = config.encryptionKey;
+                defaultEncryptionKeyInUse = bindingConfiguration.getDefaultEncryptionKey();
                 if (StringUtils.isBlank(encryptionKey)) {
-                    encryptionKey = StringUtils.defaultString(bindingPropertyDefaultEncryptionKey);
+                    encryptionKey = StringUtils.defaultString(bindingConfiguration.getDefaultEncryptionKey());
                 }
                 if (StringUtils.isBlank(encryptionKey)) {
                     if (managedThingProvider == null || managedThingProvider.get(thing.getUID()) == null) {

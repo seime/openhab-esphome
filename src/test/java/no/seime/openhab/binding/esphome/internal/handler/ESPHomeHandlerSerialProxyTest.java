@@ -30,6 +30,7 @@ import io.esphome.api.DeviceInfoResponse;
 import io.esphome.api.SerialProxyDataReceived;
 import io.esphome.api.SerialProxyGetModemPinsResponse;
 import io.esphome.api.SerialProxyInfo;
+import no.seime.openhab.binding.esphome.internal.BindingConfiguration;
 import no.seime.openhab.binding.esphome.internal.BindingConstants;
 import no.seime.openhab.binding.esphome.internal.ESPHomeConfiguration;
 import no.seime.openhab.binding.esphome.internal.ESPHomeVersionService;
@@ -81,9 +82,9 @@ class ESPHomeHandlerSerialProxyTest {
         packetProcessorExecutor = Executors.newSingleThreadExecutor();
         handler = new ESPHomeHandler(new ThingImpl(BindingConstants.THING_TYPE_DEVICE, "device"),
                 new ConnectionSelector(), channelTypeProvider, stateDescriptionProvider, eventSubscriber, executor,
-                new KeySequentialExecutor(packetProcessorExecutor), eventPublisher, null, null, bundleContext,
-                versionService, firmwareUpgradeService, mdnsHostnameResolver, audioHTTPServer, networkAddressService,
-                null, serialPortProvider);
+                new KeySequentialExecutor(packetProcessorExecutor), eventPublisher, new BindingConfiguration(),
+                bundleContext, versionService, firmwareUpgradeService, mdnsHostnameResolver, audioHTTPServer,
+                networkAddressService, null, serialPortProvider);
         setField("config", new ESPHomeConfiguration());
         setField("frameHelper", frameHelper);
         handler.setCallback(callback);

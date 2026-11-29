@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.*;
 
 import java.util.Base64;
+import java.util.Map;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 
@@ -317,7 +318,7 @@ class ESPHomeHandlerProvisioningTest extends AbstractESPHomeHandlerTest {
                 configuration.encryptionKey = bindingDefault ? "" : key;
                 configuration.deepSleep = true;
                 setField("config", configuration);
-                setField("bindingPropertyDefaultEncryptionKey", bindingDefault ? key : "");
+                bindingConfiguration.update(bindingDefault ? Map.of("defaultEncryptionKey", key) : Map.of());
                 clearInvocations(callback);
 
                 invokeMethod("connect", new Class<?>[0]);
