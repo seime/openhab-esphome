@@ -73,6 +73,7 @@ public abstract class AbstractESPHomeDeviceTest {
     protected ESPHomeSerialPortProvider serialPortProvider;
     private ESPHomeDeviceRunner emulator;
     protected @Mock ManagedThingProvider managedThingProvider;
+    protected BindingConfiguration bindingConfiguration;
 
     @BeforeEach
     public void setUp() throws Exception {
@@ -111,11 +112,12 @@ public abstract class AbstractESPHomeDeviceTest {
         FirmwareUpgradeService firmwareUpgradeService = Mockito.mock(FirmwareUpgradeService.class);
 
         serialPortProvider = new ESPHomeSerialPortProvider();
+        bindingConfiguration = new BindingConfiguration();
 
         thingHandler = new ESPHomeHandler(thing, selector, channelTypeProvider, stateDescriptionProvider,
-                eventSubscriber, executor, new KeySequentialExecutor(executor), eventPublisher,
-                new BindingConfiguration(), bundleContext, versionService, firmwareUpgradeService, mdnsHostnameResolver,
-                audioHTTPServer, networkAddressService, managedThingProvider, serialPortProvider);
+                eventSubscriber, executor, new KeySequentialExecutor(executor), eventPublisher, bindingConfiguration,
+                bundleContext, versionService, firmwareUpgradeService, mdnsHostnameResolver, audioHTTPServer,
+                networkAddressService, managedThingProvider, serialPortProvider);
         thingHandlerCallback = Mockito.mock(ThingHandlerCallback.class);
         thingHandler.setCallback(thingHandlerCallback);
 

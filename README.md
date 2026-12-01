@@ -41,10 +41,18 @@ For unprovisioned devices supporting encrypted API key provisioning, adoption is
 (UI-managed) Thing is created, provided neither the Thing nor the binding supplies a key. The binding connects
 using ESPHome's reserved bootstrap key, checks that the device reports it is provisionable, generates a random
 32-byte key, saves it in the Thing's `encryptionKey`, and sends it to the device. After confirmation it reconnects
-with the saved key. File-defined Things require a manually configured key.
+with the saved key.
+
+If the Thing has no `encryptionKey` but the binding has a default key, any Thing - including file-defined Things - is
+adopted with the binding default key instead: when the device rejects that key, the binding connects with the
+bootstrap key and, if the device is provisionable, sends it the binding default key and reconnects. Nothing is
+written to the Thing configuration. Without a binding default key, file-defined Things require a manually
+configured key.
 
 The device must have API encryption enabled and accept provisioning within its provisioning window. Bootstrap
 provisioning protects against passive sniffing, but not an active attacker; use a trusted network for adoption.
+This matters most when adopting with the binding default key: an active attacker could capture the shared key used by
+all your devices.
 If provisioning fails after the key is saved, the key remains in the Thing configuration to avoid losing a credential
 the device may already have accepted. Check the device before clearing that key and retrying adoption.
 

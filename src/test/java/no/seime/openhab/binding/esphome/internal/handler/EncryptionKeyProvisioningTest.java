@@ -41,4 +41,14 @@ class EncryptionKeyProvisioningTest {
         assertFalse(
                 EncryptionKeyProvisioning.isAllowedDuringProvisioning(ListEntitiesDoneResponse.getDefaultInstance()));
     }
+
+    @Test
+    void requiresSupportedAndProvisionableDevice() throws Exception {
+        assertThrows(EncryptionKeyProvisioning.AdoptionFailedException.class, () -> EncryptionKeyProvisioning
+                .requireProvisionable(DeviceInfoResponse.newBuilder().setApiEncryptionSupported(true).build()));
+        assertThrows(EncryptionKeyProvisioning.AdoptionFailedException.class, () -> EncryptionKeyProvisioning
+                .requireProvisionable(DeviceInfoResponse.newBuilder().setApiEncryptionProvisionable(true).build()));
+        EncryptionKeyProvisioning.requireProvisionable(DeviceInfoResponse.newBuilder().setApiEncryptionSupported(true)
+                .setApiEncryptionProvisionable(true).build());
+    }
 }
