@@ -344,4 +344,121 @@ class ESPHomeHandlerProvisioningTest extends AbstractESPHomeHandlerTest {
                 .setApiEncryptionProvisionable(true).build());
         assertNotNull(thing.getConfiguration().get("encryptionKey"));
     }
+
+    private static final String BINDING_KEY = EncryptionKeyProvisioning.generateKey();
+
+    private void prepareBindingKeyAdoption() throws Exception {
+        bindingConfiguration.update(Map.of("defaultEncryptionKey", BINDING_KEY));
+        setField("defaultEncryptionKeyInUse", BINDING_KEY);
+        setConnected();
+        setField("provisioningConnection", true);
+        setField("provisioningBindingKey", true);
+    }
+
+    private static DeviceInfoResponse provisionableDevice() {
+        return DeviceInfoResponse.newBuilder().setApiEncryptionSupported(true).setApiEncryptionProvisionable(true)
+                .build();
+    }
+
+    @Test
+    void bindingKeyAdoptionSendsBindingKeyWithoutSavingItToFileBasedThing() throws Exception {
+        prepareBindingKeyAdoption();
+
+        handler.onPacket(provisionableDevice());
+
+        verify(frameHelper).send(NoiseEncryptionSetKeyRequest.newBuilder()
+                .setKey(com.google.protobuf.ByteString.copyFromUtf8(BINDING_KEY)).build());
+        verify(callback, never()).thingUpdated(any());
+        assertNull(thing.getConfiguration().get("encryptionKey"));
+        assertNull(((ESPHomeConfiguration) getField("config")).encryptionKey);
+    }
+
+    @Test
+    void bindingKeyAdoptionDoesNotSaveKeyToManagedThing() throws Exception {
+        lenient().when(managedThingProvider.get(thing.getUID())).thenReturn(thing);
+        prepareBindingKeyAdoption();
+
+        handler.onPacket(provisionableDevice());
+
+        verify(frameHelper).send(NoiseEncryptionSetKeyRequest.newBuilder()
+                .setKey(com.google.protobuf.ByteString.copyFromUtf8(BINDING_KEY)).build());
+        verify(callback, never()).thingUpdated(any());
+        assertNull(thing.getConfiguration().get("encryptionKey"));
+    }
+
+    @Test
+    void bindingKeyAdoptionRequiresProvisionableDevice() throws Exception {
+        prepareBindingKeyAdoption();
+
+        handler.onPacket(DeviceInfoResponse.newBuilder().setApiEncryptionSupported(true).build());
+
+        verify(frameHelper, never()).send(any(NoiseEncryptionSetKeyRequest.class));
+        verify(callback).statusUpdated(eq(thing),
+                argThat(status -> status.getStatus() == ThingStatus.OFFLINE
+                        && status.getStatusDetail() == ThingStatusDetail.CONFIGURATION_ERROR
+                        && status.getDescription().contains("binding default encryption key")));
+    }
+
+    @Test
+    void bindingKeyAdoptionReconnectsAfterConfirmation() throws Exception {
+        prepareBindingKeyAdoption();
+        handler.onPacket(provisionableDevice());
+
+        handler.onPacket(NoiseEncryptionSetKeyResponse.newBuilder().setSuccess(true).build());
+
+        verify(frameHelper).close();
+        assertNotNull(getField("connectFuture"));
+        assertFalse((boolean) getField("bootstrapFallbackPending"));
+    }
+
+    @Test
+    void bindingKeyRejectionNamesBindingKey() throws Exception {
+        prepareBindingKeyAdoption();
+        handler.onPacket(provisionableDevice());
+
+        handler.onPacket(NoiseEncryptionSetKeyResponse.newBuilder().setSuccess(false).build());
+
+        verify(callback).statusUpdated(eq(thing),
+                argThat(status -> status.getStatusDetail() == ThingStatusDetail.CONFIGURATION_ERROR
+                        && status.getDescription().contains("Device rejected the binding default encryption key")));
+    }
+
+    @Test
+    void invalidBindingKeyTriesBootstrapKeyOnNextConnect() throws Exception {
+        bindingConfiguration.update(Map.of("defaultEncryptionKey", BINDING_KEY));
+        ESPHomeConfiguration configuration = new ESPHomeConfiguration();
+        configuration.hostname = "127.0.0.1";
+        configuration.deepSleep = true;
+        setField("config", configuration);
+        setConnected();
+
+        handler.onParseError(no.seime.openhab.binding.esphome.internal.comm.CommunicationError.ENCRYPTION_KEY_INVALID);
+        assertTrue((boolean) getField("bootstrapFallbackPending"));
+
+        invokeMethod("connect", new Class<?>[0]);
+        assertTrue((boolean) getField("provisioningConnection"));
+        assertTrue((boolean) getField("provisioningBindingKey"));
+        assertFalse((boolean) getField("bootstrapFallbackPending"));
+
+        // The bootstrap key was rejected too: go back to the binding key
+        setConnected();
+        handler.onParseError(no.seime.openhab.binding.esphome.internal.comm.CommunicationError.ENCRYPTION_KEY_INVALID);
+        assertFalse((boolean) getField("bootstrapFallbackPending"));
+        invokeMethod("connect", new Class<?>[0]);
+        assertFalse((boolean) getField("provisioningConnection"));
+        assertFalse((boolean) getField("provisioningBindingKey"));
+    }
+
+    @Test
+    void invalidThingKeyDoesNotTryBootstrapKey() throws Exception {
+        bindingConfiguration.update(Map.of("defaultEncryptionKey", BINDING_KEY));
+        ESPHomeConfiguration configuration = new ESPHomeConfiguration();
+        configuration.encryptionKey = EncryptionKeyProvisioning.generateKey();
+        setField("config", configuration);
+        setConnected();
+
+        handler.onParseError(no.seime.openhab.binding.esphome.internal.comm.CommunicationError.ENCRYPTION_KEY_INVALID);
+
+        assertFalse((boolean) getField("bootstrapFallbackPending"));
+    }
 }

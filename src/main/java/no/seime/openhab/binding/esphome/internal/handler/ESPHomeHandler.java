@@ -82,6 +82,10 @@ public class ESPHomeHandler extends BaseThingHandler
     private final @Nullable ManagedThingProvider managedThingProvider;
     private boolean provisioningConnection;
     private boolean provisioningKeyPending;
+    // The bootstrap session sends the binding default key instead of a generated key saved to the Thing
+    private boolean provisioningBindingKey;
+    // The device rejected the binding default key; try the bootstrap key on the next connect
+    private boolean bootstrapFallbackPending;
     // the binding default encryption key when the last connection attempt chose its key
     private @Nullable String defaultEncryptionKeyInUse;
     private long connectionGeneration;
@@ -288,7 +292,7 @@ public class ESPHomeHandler extends BaseThingHandler
                 return;
             }
             if (provisioningKeyPending) {
-                // the Thing gets its own key once adoption completes
+                // adoption reconnects once the device confirms the key
                 logger.debug("[{}] Binding default encryption key changed during adoption, not reconnecting",
                         logPrefix);
                 return;
@@ -343,10 +347,22 @@ public class ESPHomeHandler extends BaseThingHandler
 
                 provisioningConnection = false;
                 provisioningKeyPending = false;
+                provisioningBindingKey = false;
+                boolean tryBootstrap = bootstrapFallbackPending;
+                bootstrapFallbackPending = false;
                 String encryptionKey = config.encryptionKey;
                 defaultEncryptionKeyInUse = bindingConfiguration.getDefaultEncryptionKey();
                 if (StringUtils.isBlank(encryptionKey)) {
                     encryptionKey = StringUtils.defaultString(bindingConfiguration.getDefaultEncryptionKey());
+                    if (tryBootstrap && StringUtils.isNotBlank(encryptionKey)) {
+                        EncryptionKeyProvisioning.rejectProvisioningKey(encryptionKey);
+                        logger.info(
+                                "[{}] Device rejected the binding default encryption key, trying to adopt it with the bootstrap key",
+                                logPrefix);
+                        encryptionKey = EncryptionKeyProvisioning.PROVISIONING_KEY;
+                        provisioningConnection = true;
+                        provisioningBindingKey = true;
+                    }
                 }
                 if (StringUtils.isBlank(encryptionKey)) {
                     if (managedThingProvider == null || managedThingProvider.get(thing.getUID()) == null) {
@@ -356,7 +372,7 @@ public class ESPHomeHandler extends BaseThingHandler
                     }
                     encryptionKey = EncryptionKeyProvisioning.PROVISIONING_KEY;
                     provisioningConnection = true;
-                } else {
+                } else if (!provisioningBindingKey) {
                     EncryptionKeyProvisioning.rejectProvisioningKey(Objects.requireNonNull(encryptionKey));
                 }
 
@@ -568,7 +584,18 @@ public class ESPHomeHandler extends BaseThingHandler
 
     @Override
     public void onParseError(CommunicationError error) {
-        handleDisconnection(ThingStatusDetail.COMMUNICATION_ERROR, error.toString());
+        synchronized (connectionStateLock) {
+            if (error == CommunicationError.ENCRYPTION_KEY_INVALID && !provisioningConnection
+                    && StringUtils.isBlank(config.encryptionKey)
+                    && StringUtils.isNotBlank(bindingConfiguration.getDefaultEncryptionKey())) {
+                // The device may be unprovisioned; offer it the binding default key on the next attempt
+                bootstrapFallbackPending = true;
+                handleDisconnection(ThingStatusDetail.COMMUNICATION_ERROR,
+                        error + ". Trying to adopt the device with the binding default encryption key");
+                return;
+            }
+            handleDisconnection(ThingStatusDetail.COMMUNICATION_ERROR, error.toString());
+        }
     }
 
     private void remoteDisconnect() {
@@ -602,7 +629,7 @@ public class ESPHomeHandler extends BaseThingHandler
             connectionState = ConnectionState.UNINITIALIZED;
             resolvedIpAddressForCurrentConnection = null;
 
-            if (!config.deepSleep || (provisioningConnection && StringUtils.isNotBlank(config.encryptionKey))) {
+            if (!config.deepSleep || (provisioningConnection && hasEffectiveKey())) {
                 setUndefToAllChannels();
 
                 int nextDelay = exponentialBackoff.getNextDelay();
@@ -616,6 +643,11 @@ public class ESPHomeHandler extends BaseThingHandler
                 updateStatus(ThingStatus.OFFLINE, detail, message);
             }
         }
+    }
+
+    private boolean hasEffectiveKey() {
+        return StringUtils.isNotBlank(config.encryptionKey)
+                || (provisioningBindingKey && StringUtils.isNotBlank(defaultEncryptionKeyInUse));
     }
 
     private void handleConnected(GeneratedMessage message) throws ProtocolAPIError {
@@ -719,8 +751,9 @@ public class ESPHomeHandler extends BaseThingHandler
         }
         provisioningKeyPending = false;
         if (!response.getSuccess()) {
-            handleDisconnection(ThingStatusDetail.CONFIGURATION_ERROR,
-                    "Device rejected the encryption key. The generated key remains in the Thing configuration");
+            handleDisconnection(ThingStatusDetail.CONFIGURATION_ERROR, provisioningBindingKey
+                    ? "Device rejected the binding default encryption key"
+                    : "Device rejected the encryption key. The generated key remains in the Thing configuration");
         } else {
             logger.info("[{}] Device encryption key provisioned", logPrefix);
             handleDisconnection(ThingStatusDetail.NONE, "Encryption key provisioned; reconnecting");
@@ -894,14 +927,27 @@ public class ESPHomeHandler extends BaseThingHandler
             return;
         }
         String encodedKey;
-        try {
-            encodedKey = EncryptionKeyProvisioning.generateAndSaveKey(response, managedThingProvider, thing.getUID(),
-                    this::updateConfiguration);
-        } catch (AdoptionFailedException e) {
-            handleDisconnection(ThingStatusDetail.CONFIGURATION_ERROR, String.valueOf(e.getMessage()));
-            return;
+        String bindingKey = defaultEncryptionKeyInUse;
+        if (provisioningBindingKey && bindingKey != null) {
+            try {
+                EncryptionKeyProvisioning.requireProvisionable(response);
+            } catch (AdoptionFailedException e) {
+                handleDisconnection(ThingStatusDetail.CONFIGURATION_ERROR,
+                        "Device rejected the binding default encryption key and cannot be automatically adopted. Configure its existing encryptionKey manually");
+                return;
+            }
+            // Shared key from the binding configuration; nothing is saved to the Thing
+            encodedKey = bindingKey;
+        } else {
+            try {
+                encodedKey = EncryptionKeyProvisioning.generateAndSaveKey(response, managedThingProvider,
+                        thing.getUID(), this::updateConfiguration);
+            } catch (AdoptionFailedException e) {
+                handleDisconnection(ThingStatusDetail.CONFIGURATION_ERROR, String.valueOf(e.getMessage()));
+                return;
+            }
+            config.encryptionKey = encodedKey;
         }
-        config.encryptionKey = encodedKey;
         provisioningKeyPending = true;
         // The API's bytes field carries the base64 text, not the decoded 32-byte key.
         frameHelper.send(NoiseEncryptionSetKeyRequest.newBuilder().setKey(ByteString.copyFromUtf8(encodedKey)).build());

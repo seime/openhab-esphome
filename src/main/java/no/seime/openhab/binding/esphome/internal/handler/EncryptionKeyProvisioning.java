@@ -40,8 +40,9 @@ import io.esphome.api.PingResponse;
 import no.seime.openhab.binding.esphome.internal.comm.ProtocolAPIError;
 
 /**
- * Rules for adopting an unprovisioned Noise device: it is reached with a public, all-zero bootstrap key, and a new
- * random key is saved to the Thing before it is sent to the device.
+ * Rules for adopting an unprovisioned Noise device: it is reached with a public, all-zero bootstrap key. If neither the
+ * Thing nor the binding has a key, a new random key is saved to the Thing before it is sent to the device. If only the
+ * binding has a default key, that key is sent to the device and nothing is saved to the Thing.
  *
  * @author Arne Seime - Initial contribution
  */
@@ -88,8 +89,8 @@ final class EncryptionKeyProvisioning {
      */
     static String generateAndSaveKey(DeviceInfoResponse response, @Nullable ManagedThingProvider provider,
             ThingUID thingUID, Consumer<Configuration> updateConfiguration) throws AdoptionFailedException {
-        if (!response.getApiEncryptionProvisionable() || !response.getApiEncryptionSupported() || provider == null
-                || provider.get(thingUID) == null) {
+        requireProvisionable(response);
+        if (provider == null || provider.get(thingUID) == null) {
             throw new AdoptionFailedException(
                     "Device cannot be automatically adopted. Configure its existing encryptionKey manually");
         }
@@ -114,6 +115,16 @@ final class EncryptionKeyProvisioning {
                     "Could not save encryption key to Thing configuration; device was not changed");
         }
         return encodedKey;
+    }
+
+    /**
+     * @throws AdoptionFailedException if the device does not support encryption or already has a key
+     */
+    static void requireProvisionable(DeviceInfoResponse response) throws AdoptionFailedException {
+        if (!response.getApiEncryptionProvisionable() || !response.getApiEncryptionSupported()) {
+            throw new AdoptionFailedException(
+                    "Device cannot be automatically adopted. Configure its existing encryptionKey manually");
+        }
     }
 
     static String generateKey() {
