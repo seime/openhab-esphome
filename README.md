@@ -562,6 +562,20 @@ The following configuration must be in place for firmware **upgrade** to work:
 
 > Note2: The upgrade process runs even if the device is running the latest esphome version available.
 
+### ESPHome `update` entities
+
+Devices with an ESPHome [`update`](https://esphome.io/components/update/) entity (for example the Home Assistant Voice
+PE, which checks a firmware manifest) get these channels for each entity, prefixed with the entity name:
+
+- `update_available` (`Contact`): `OPEN` when the device reports a latest version that differs from the current one
+- `current_version`, `latest_version` (`String`)
+- `in_progress` (`Switch`) and `progress` (`Number:Dimensionless`, percent) while an update is installing
+- `title`, `release_summary`, `release_url` (`String`): release information, if the device provides it
+- `command` (`String`): send `CHECK` to look for a new version, or `UPDATE` to install it on the device
+
+Unlike the `Thing` action above, these updates are performed by the device itself; no local ESPHome installation is
+needed.
+
 ## Limitations
 
 Most entity types and functions are now supported. However, there are some limitations:
