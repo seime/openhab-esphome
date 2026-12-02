@@ -227,4 +227,21 @@
 		<state readOnly="true"/>
 		<autoUpdatePolicy>veto</autoUpdatePolicy>
 	</channel-type>
+
+	<channel-type id="voiceAssistant">
+		<item-type>String</item-type>
+		<label>Voice Assistant</label>
+		<description>Shows the voice assistant's state. To support room-based voice requests, link this channel to an Item in
+			a semantic Location, or in an Equipment group that is in a Location. The voice dialog then tells the interpreter
+			which room the device is in.</description>
+		<state readOnly="true">
+			<options>
+				<option value="IDLE">Idle</option>
+				<option value="LISTENING">Listening</option>
+				<option value="PROCESSING">Processing</option>
+				<option value="RESPONDING">Responding</option>
+			</options>
+		</state>
+		<autoUpdatePolicy>veto</autoUpdatePolicy>
+	</channel-type>
 </thing:thing-descriptions>

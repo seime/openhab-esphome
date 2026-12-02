@@ -36,6 +36,7 @@ import no.seime.openhab.binding.esphome.internal.ESPHomeConfiguration;
 import no.seime.openhab.binding.esphome.internal.ESPHomeVersionService;
 import no.seime.openhab.binding.esphome.internal.FirmwareUpgradeService;
 import no.seime.openhab.binding.esphome.internal.MonitoredCompositeExecutorService;
+import no.seime.openhab.binding.esphome.internal.audio.VoiceLocationResolver;
 import no.seime.openhab.binding.esphome.internal.comm.ConnectionSelector;
 import no.seime.openhab.binding.esphome.internal.comm.EncryptedFrameHelper;
 import no.seime.openhab.binding.esphome.internal.discovery.ESPHomeMDNSHostnameResolver;
@@ -63,6 +64,8 @@ class ESPHomeHandlerSerialProxyTest {
     @Mock
     private ESPHomeSerialPortProvider serialPortProvider;
     @Mock
+    private VoiceLocationResolver voiceLocationResolver;
+    @Mock
     private ESPHomeMDNSHostnameResolver mdnsHostnameResolver;
     @Mock
     private ESPHomeVersionService versionService;
@@ -84,7 +87,7 @@ class ESPHomeHandlerSerialProxyTest {
                 new ConnectionSelector(), channelTypeProvider, stateDescriptionProvider, eventSubscriber, executor,
                 new KeySequentialExecutor(packetProcessorExecutor), eventPublisher, new BindingConfiguration(),
                 bundleContext, versionService, firmwareUpgradeService, mdnsHostnameResolver, audioHTTPServer,
-                networkAddressService, null, serialPortProvider);
+                networkAddressService, null, serialPortProvider, voiceLocationResolver);
         setField("config", new ESPHomeConfiguration());
         setField("frameHelper", frameHelper);
         handler.setCallback(callback);

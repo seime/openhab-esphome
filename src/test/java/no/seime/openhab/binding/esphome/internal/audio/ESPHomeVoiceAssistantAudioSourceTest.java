@@ -1,7 +1,9 @@
 package no.seime.openhab.binding.esphome.internal.audio;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doAnswer;
@@ -67,6 +69,8 @@ class ESPHomeVoiceAssistantAudioSourceTest {
 
     @Mock
     private ESPHomeHandler handler;
+    @Mock
+    private Runnable onIdle;
 
     private ESPHomeVoiceAssistantAudioSource source;
     private final List<ScheduledTask> scheduled = new CopyOnWriteArrayList<>();
@@ -81,7 +85,7 @@ class ESPHomeVoiceAssistantAudioSourceTest {
             scheduled.add(task);
             return task;
         });
-        source = new ESPHomeVoiceAssistantAudioSource(handler, READER_STALL_MS);
+        source = new ESPHomeVoiceAssistantAudioSource(handler, onIdle, READER_STALL_MS);
     }
 
     @AfterEach
@@ -194,7 +198,88 @@ class ESPHomeVoiceAssistantAudioSourceTest {
 
         verify(handler).sendMessage(WAKE_WORD_START);
         verify(handler, never()).sendMessage(STT_START);
+        verify(handler, never()).updateVoiceAssistantState("LISTENING");
         stream.close();
+    }
+
+    @Test
+    void reportsTheAssistantStateThroughADialog() throws Exception {
+        startDialogRun().close();
+        assertEquals(ReplyPlayback.SINK, source.startReply(null, () -> {
+        }));
+        source.endReply();
+
+        InOrder inOrder = Mockito.inOrder(handler);
+        inOrder.verify(handler).updateVoiceAssistantState("LISTENING");
+        inOrder.verify(handler).updateVoiceAssistantState("PROCESSING");
+        inOrder.verify(handler).updateVoiceAssistantState("RESPONDING");
+        inOrder.verify(handler).updateVoiceAssistantState("IDLE");
+        verify(onIdle).run();
+    }
+
+    @Test
+    void isOnlyIdleWithoutAConversation() throws Exception {
+        assertTrue(source.isIdle());
+
+        AudioStream stream = startDialogRun();
+        assertFalse(source.isIdle());
+        stream.close();
+        assertFalse(source.isIdle());
+
+        takeScheduled(ESPHomeVoiceAssistantAudioSource.REPLY_TIMEOUT_SECONDS * 1000).run();
+        assertTrue(source.isIdle());
+    }
+
+    @Test
+    void showsIdleWhenNoReplyComes() throws Exception {
+        startDialogRun().close();
+        verify(handler).updateVoiceAssistantState("PROCESSING");
+
+        takeScheduled(ESPHomeVoiceAssistantAudioSource.REPLY_TIMEOUT_SECONDS * 1000).run();
+
+        verify(handler).updateVoiceAssistantState("IDLE");
+        verify(onIdle).run();
+    }
+
+    @Test
+    void showsIdleWhenTheDialogFinishesWithoutAReply() throws Exception {
+        startDialogRun().close();
+
+        source.onDialogIdle();
+        runMicrophoneStopWait();
+
+        verify(handler).updateVoiceAssistantState("IDLE");
+    }
+
+    @Test
+    void reportsTheCurrentStateWhenAsked() throws Exception {
+        startDialogRun();
+
+        source.reportState();
+
+        verify(handler, times(2)).updateVoiceAssistantState("LISTENING");
+    }
+
+    @Test
+    void staysRespondingWhileTheDevicePlaysTheReply() throws Exception {
+        startDialogRun().close();
+        startDeviceReply();
+
+        verify(handler).sendMessage(RUN_END);
+        verify(handler, never()).updateVoiceAssistantState("IDLE");
+
+        source.endReply();
+        verify(handler).updateVoiceAssistantState("IDLE");
+        verify(onIdle).run();
+    }
+
+    @Test
+    void showsIdleWhenTheDeviceStopsTheRun() throws Exception {
+        startDialogRun();
+
+        source.handleVoiceAssistantRequest(VoiceAssistantRequest.newBuilder().setStart(false).build());
+
+        verify(handler).updateVoiceAssistantState("IDLE");
     }
 
     @Test

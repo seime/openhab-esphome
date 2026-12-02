@@ -32,6 +32,7 @@ import org.osgi.framework.ServiceRegistration;
 import org.osgi.service.component.ComponentContext;
 
 import no.seime.openhab.binding.esphome.internal.BindingConstants;
+import no.seime.openhab.binding.esphome.internal.audio.VoiceLocationResolver;
 import no.seime.openhab.binding.esphome.internal.bluetooth.web.BluetoothStatusPage;
 import no.seime.openhab.binding.esphome.internal.discovery.ESPHomeMDNSHostnameResolver;
 import no.seime.openhab.binding.esphome.internal.message.statesubscription.ESPHomeEventSubscriber;
@@ -48,7 +49,8 @@ class ESPHomeHandlerFactoryTest {
         factory = new ESPHomeHandlerFactory(mock(ESPChannelTypeProvider.class), mock(ESPStateDescriptionProvider.class),
                 mock(ESPHomeEventSubscriber.class), mock(ThingRegistry.class), mock(EventPublisher.class),
                 mock(ESPHomeMDNSHostnameResolver.class), mock(AudioHTTPServer.class), mock(NetworkAddressService.class),
-                mock(Inbox.class), mock(ManagedThingProvider.class), mock(ESPHomeSerialPortProvider.class));
+                mock(Inbox.class), mock(ManagedThingProvider.class), mock(ESPHomeSerialPortProvider.class),
+                mock(VoiceLocationResolver.class));
         componentContext = mock(ComponentContext.class);
         bundleContext = mock(BundleContext.class);
         when(componentContext.getBundleContext()).thenReturn(bundleContext);

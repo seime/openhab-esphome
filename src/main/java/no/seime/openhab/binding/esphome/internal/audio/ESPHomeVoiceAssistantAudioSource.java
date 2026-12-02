@@ -83,6 +83,16 @@ public class ESPHomeVoiceAssistantAudioSource implements AudioSource {
         DEVICE
     }
 
+    /**
+     * What the voice assistant is doing, shown on the voice assistant channel.
+     */
+    private enum AssistantState {
+        IDLE,
+        LISTENING,
+        PROCESSING,
+        RESPONDING
+    }
+
     private enum ReplyState {
         NONE,
         WAITING,
@@ -95,6 +105,7 @@ public class ESPHomeVoiceAssistantAudioSource implements AudioSource {
     private final Logger logger = LoggerFactory.getLogger(ESPHomeVoiceAssistantAudioSource.class);
 
     private final ESPHomeHandler handler;
+    private final Runnable onIdle;
     private final String id;
     private final String label;
     private final long readerStallNanos;
@@ -124,13 +135,20 @@ public class ESPHomeVoiceAssistantAudioSource implements AudioSource {
     private long replyEndNanos;
     private boolean followUpWaiting;
     private @Nullable ScheduledFuture<?> followUpTimeout;
+    // separate from the source lock, as REFRESH runs under the handler's connection lock
+    private final Object stateLock = new Object();
+    private AssistantState assistantState = AssistantState.IDLE;
 
-    public ESPHomeVoiceAssistantAudioSource(ESPHomeHandler handler) {
-        this(handler, DEFAULT_READER_STALL_MS);
+    /**
+     * @param onIdle runs when a conversation has ended
+     */
+    public ESPHomeVoiceAssistantAudioSource(ESPHomeHandler handler, Runnable onIdle) {
+        this(handler, onIdle, DEFAULT_READER_STALL_MS);
     }
 
-    ESPHomeVoiceAssistantAudioSource(ESPHomeHandler handler, long readerStallMs) {
+    ESPHomeVoiceAssistantAudioSource(ESPHomeHandler handler, Runnable onIdle, long readerStallMs) {
         this.handler = handler;
+        this.onIdle = onIdle;
         this.readerStallNanos = TimeUnit.MILLISECONDS.toNanos(readerStallMs);
         this.id = handler.getThing().getUID() + ":source:voice_assistant";
         String thingLabel = handler.getThing().getLabel() != null ? handler.getThing().getLabel()
@@ -204,6 +222,37 @@ public class ESPHomeVoiceAssistantAudioSource implements AudioSource {
 
     public boolean hasDialogTrigger() {
         return dialogTrigger != null;
+    }
+
+    /**
+     * Shows the current state on the voice assistant channel.
+     */
+    void reportState() {
+        synchronized (stateLock) {
+            handler.updateVoiceAssistantState(assistantState.name());
+        }
+    }
+
+    /**
+     * @return true if no conversation is running or starting
+     */
+    boolean isIdle() {
+        synchronized (lock) {
+            return assistantState == AssistantState.IDLE && streamGroup.isEmpty() && pendingDialogRequests == 0;
+        }
+    }
+
+    private void setAssistantState(AssistantState state) {
+        synchronized (stateLock) {
+            if (assistantState == state) {
+                return;
+            }
+            assistantState = state;
+            handler.updateVoiceAssistantState(state.name());
+        }
+        if (state == AssistantState.IDLE) {
+            onIdle.run();
+        }
     }
 
     /**
@@ -308,6 +357,7 @@ public class ESPHomeVoiceAssistantAudioSource implements AudioSource {
                 sendEvent(VoiceAssistantEvent.VOICE_ASSISTANT_RUN_END);
             }
             endReply(true);
+            setAssistantState(AssistantState.IDLE);
             return;
         }
         clearReply();
@@ -329,9 +379,13 @@ public class ESPHomeVoiceAssistantAudioSource implements AudioSource {
             streaming = true;
             handler.sendMessage(VoiceAssistantResponse.newBuilder().setPort(0).setError(false).build());
             sendEvent(VoiceAssistantEvent.VOICE_ASSISTANT_RUN_START);
-            // STT_START shows the device listening for a command
-            sendEvent(usesServerWakeWord(request) ? VoiceAssistantEvent.VOICE_ASSISTANT_WAKE_WORD_START
-                    : VoiceAssistantEvent.VOICE_ASSISTANT_STT_START);
+            if (usesServerWakeWord(request)) {
+                sendEvent(VoiceAssistantEvent.VOICE_ASSISTANT_WAKE_WORD_START);
+            } else {
+                // STT_START shows the device listening for a command
+                sendEvent(VoiceAssistantEvent.VOICE_ASSISTANT_STT_START);
+                setAssistantState(AssistantState.LISTENING);
+            }
             PipedAudioStream.Group activeGroup = streamGroup;
             workerFuture = audioStreamExecutor.submit(() -> processAudioQueue(activeGroup));
         } catch (ProtocolAPIError e) {
@@ -409,6 +463,7 @@ public class ESPHomeVoiceAssistantAudioSource implements AudioSource {
             }
             replyStopper = stopPlayback;
             scheduleReplyTimeout();
+            setAssistantState(AssistantState.RESPONDING);
             if (url == null) {
                 replyState = ReplyState.PLAYING;
                 sendTtsStart();
@@ -568,6 +623,7 @@ public class ESPHomeVoiceAssistantAudioSource implements AudioSource {
         if (stopper != null) {
             stopper.run();
         }
+        setAssistantState(AssistantState.IDLE);
         // the device got RUN_END with the reply, and may already listen for a follow-up
         if (!sentToDevice) {
             sendEvent(VoiceAssistantEvent.VOICE_ASSISTANT_RUN_END);
@@ -686,12 +742,14 @@ public class ESPHomeVoiceAssistantAudioSource implements AudioSource {
         }
         if (dialogTrigger == null) {
             sendEvent(VoiceAssistantEvent.VOICE_ASSISTANT_RUN_END);
+            setAssistantState(AssistantState.IDLE);
             return;
         }
         sendEvent(VoiceAssistantEvent.VOICE_ASSISTANT_STT_VAD_END);
         listeningEndNanos = System.nanoTime();
         replyState = ReplyState.WAITING;
         scheduleReplyTimeout();
+        setAssistantState(AssistantState.PROCESSING);
     }
 
     private void sendEvent(VoiceAssistantEvent event) {

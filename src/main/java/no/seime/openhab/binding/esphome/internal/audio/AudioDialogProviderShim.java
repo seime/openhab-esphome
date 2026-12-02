@@ -17,6 +17,7 @@ import java.lang.reflect.Method;
 import java.util.Objects;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
+import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.audio.AudioSink;
 import org.openhab.core.audio.AudioSource;
 import org.osgi.framework.Bundle;
@@ -42,13 +43,14 @@ public final class AudioDialogProviderShim {
     }
 
     /**
+     * @param locationItem the Location item of the room the device is in, or null
      * @param onIdle runs when the dialog is idle, if openHAB supports it
      * @return the wake word trigger
      * @throws IllegalStateException if the dialog can't start yet
      * @throws UnsupportedOperationException if openHAB has no compatible dialog provider
      */
     public static Runnable startDialog(BundleContext bundleContext, AudioSink sink, AudioSource source,
-            Runnable onAbort, Runnable onIdle) {
+            @Nullable String locationItem, Runnable onAbort, Runnable onIdle) {
         ServiceReference<?> reference = bundleContext.getServiceReference(PROVIDER_CLASS);
         if (reference == null) {
             if (!providerExists()) {
@@ -68,12 +70,12 @@ public final class AudioDialogProviderShim {
             try {
                 Method startDialog = providerClass.getMethod("startDialog", AudioSink.class, AudioSource.class,
                         String.class, String.class, Runnable.class, Runnable.class);
-                trigger = (Runnable) startDialog.invoke(provider, sink, source, null, null, onAbort, onIdle);
+                trigger = (Runnable) startDialog.invoke(provider, sink, source, locationItem, null, onAbort, onIdle);
             } catch (NoSuchMethodException e) {
                 LOGGER.debug("openHAB doesn't report when the voice dialog is idle, using the older dialog start");
                 Method startDialog = providerClass.getMethod("startDialog", AudioSink.class, AudioSource.class,
                         String.class, String.class, Runnable.class);
-                trigger = (Runnable) startDialog.invoke(provider, sink, source, null, null, onAbort);
+                trigger = (Runnable) startDialog.invoke(provider, sink, source, locationItem, null, onAbort);
             }
             if (trigger == null) {
                 throw new IllegalStateException("openHAB didn't start the dialog");

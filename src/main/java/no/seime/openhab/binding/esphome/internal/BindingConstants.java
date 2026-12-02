@@ -49,4 +49,5 @@ public class BindingConstants {
 
     public static final String CHANNEL_LATEST_FIRMWARE_VERSION = "latestFirmwareVersion";
     public static final String CHANNEL_FIRMWARE_UPDATE_AVAILABLE = "firmwareUpdateAvailable";
+    public static final String CHANNEL_VOICE_ASSISTANT = "voiceAssistant";
 }

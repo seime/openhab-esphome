@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -15,6 +16,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.times;
@@ -36,6 +38,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.eclipse.jdt.annotation.Nullable;
 import org.junit.jupiter.api.AfterEach;
@@ -62,6 +65,7 @@ import org.openhab.core.library.CoreItemFactory;
 import org.openhab.core.library.types.OnOffType;
 import org.openhab.core.library.types.PercentType;
 import org.openhab.core.library.types.PlayPauseType;
+import org.openhab.core.library.types.StringType;
 import org.openhab.core.net.NetworkAddressService;
 import org.openhab.core.thing.Channel;
 import org.openhab.core.thing.ChannelUID;
@@ -69,6 +73,7 @@ import org.openhab.core.thing.ThingUID;
 import org.openhab.core.thing.binding.ThingHandlerCallback;
 import org.openhab.core.thing.binding.builder.ChannelBuilder;
 import org.openhab.core.thing.internal.ThingImpl;
+import org.openhab.core.types.RefreshType;
 import org.osgi.framework.Bundle;
 import org.osgi.framework.BundleContext;
 import org.osgi.framework.ServiceReference;
@@ -105,6 +110,7 @@ import no.seime.openhab.binding.esphome.internal.audio.ESPHomeAudioSink;
 import no.seime.openhab.binding.esphome.internal.audio.ESPHomeVoiceAssistantAudioSource;
 import no.seime.openhab.binding.esphome.internal.audio.MediaPlayerFeature;
 import no.seime.openhab.binding.esphome.internal.audio.VoiceAssistantFeature;
+import no.seime.openhab.binding.esphome.internal.audio.VoiceLocationResolver;
 import no.seime.openhab.binding.esphome.internal.comm.ConnectionSelector;
 import no.seime.openhab.binding.esphome.internal.comm.EncryptedFrameHelper;
 import no.seime.openhab.binding.esphome.internal.comm.ProtocolAPIError;
@@ -161,6 +167,8 @@ class ESPHomeHandlerAudioServicesTest {
 
     @Mock
     private ESPHomeSerialPortProvider serialPortProvider;
+    @Mock
+    private VoiceLocationResolver voiceLocationResolver;
 
     private ESPHomeHandler handler;
     private final BindingConfiguration bindingConfiguration = new BindingConfiguration();
@@ -184,7 +192,7 @@ class ESPHomeHandlerAudioServicesTest {
                 new ConnectionSelector(), channelTypeProvider, stateDescriptionProvider, eventSubscriber, executor,
                 new KeySequentialExecutor(packetProcessorExecutor), eventPublisher, bindingConfiguration, bundleContext,
                 versionService, firmwareUpgradeService, mdnsHostnameResolver, audioHTTPServer, networkAddressService,
-                null, serialPortProvider);
+                null, serialPortProvider, voiceLocationResolver);
         handler.setCallback(callback);
         setField("config", new ESPHomeConfiguration());
         setField("connectionState", enumValue(getFieldType("connectionState"), "CONNECTED"));
@@ -792,6 +800,179 @@ class ESPHomeHandlerAudioServicesTest {
         assertNull(getAudioManagerField("voiceDialogRestartFuture"));
         restartVoiceDialog();
         verify(provider, times(1)).startDialog(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void addsTheVoiceAssistantChannelAndShowsItIdle() throws Exception {
+        registerVoiceAssistantSourceWithMediaPlayer();
+
+        assertNotNull(handler.getThing().getChannel(BindingConstants.CHANNEL_VOICE_ASSISTANT));
+        verify(callback).stateUpdated(voiceAssistantChannel(), new StringType("IDLE"));
+    }
+
+    @Test
+    void doesNotAddTheVoiceAssistantChannelWithoutVoiceAssistantAudio() throws Exception {
+        invokeHandleConnected(DeviceInfoResponse.newBuilder().setName("virtual").setMacAddress("AA").setModel("ESP32")
+                .setManufacturer("Espressif").setEsphomeVersion("2026.1.0").setCompilationTime("now").build());
+        invokeHandleConnected(ListEntitiesDoneResponse.getDefaultInstance());
+
+        assertNull(handler.getThing().getChannel(BindingConstants.CHANNEL_VOICE_ASSISTANT));
+    }
+
+    @Test
+    void doesNotAddTheVoiceAssistantChannelWhenVoiceDialogIsOff() throws Exception {
+        ESPHomeConfiguration config = new ESPHomeConfiguration();
+        config.voiceDialog = false;
+        setField("config", config);
+
+        registerVoiceAssistantSource();
+
+        assertNull(handler.getThing().getChannel(BindingConstants.CHANNEL_VOICE_ASSISTANT));
+    }
+
+    @Test
+    void refreshesTheVoiceAssistantChannel() throws Exception {
+        registerVoiceAssistantSourceWithMediaPlayer();
+
+        handler.handleCommand(voiceAssistantChannel(), RefreshType.REFRESH);
+
+        verify(callback, times(2)).stateUpdated(voiceAssistantChannel(), new StringType("IDLE"));
+    }
+
+    @Test
+    void startsTheVoiceDialogInTheLocationOfTheVoiceAssistantChannel() throws Exception {
+        DialogProvider provider = voiceDialogProvider();
+        when(provider.startDialog(any(), any(), any(), any(), any())).thenReturn(() -> {
+        });
+        voiceLocation("Kitchen");
+
+        registerVoiceAssistantSourceWithMediaPlayer();
+
+        verify(provider).startDialog(any(), any(), eq("Kitchen"), isNull(), any());
+    }
+
+    @Test
+    void startsTheVoiceDialogInItsLocationWhenOpenHABReportsTheDialogIdle() throws Exception {
+        IdleDialogProvider provider = voiceDialogProvider(IdleDialogProvider.class);
+        when(provider.startDialog(any(), any(), any(), any(), any(), any())).thenReturn(() -> {
+        });
+        voiceLocation("Kitchen");
+
+        registerVoiceAssistantSourceWithMediaPlayer();
+
+        verify(provider).startDialog(any(), any(), eq("Kitchen"), isNull(), any(), any());
+    }
+
+    @Test
+    void restartsTheVoiceDialogWhenALinkMovesItToAnotherLocation() throws Exception {
+        DialogProvider provider = voiceDialogProvider();
+        ArgumentCaptor<Runnable> onAbort = ArgumentCaptor.forClass(Runnable.class);
+        when(provider.startDialog(any(), any(), any(), any(), onAbort.capture())).thenReturn(() -> {
+        });
+        AtomicReference<@Nullable String> location = voiceLocation("Kitchen");
+        AudioSource firstSource = registerVoiceAssistantSourceWithMediaPlayer();
+        stopDialogWhenSourceIsUnregistered(onAbort.getValue());
+
+        location.set("Office");
+        handler.channelLinked(voiceAssistantChannel());
+
+        // the new source subscribes once its dialog has started
+        verify(frameHelper, timeout(5000).times(2)).send(SUBSCRIBE);
+        verify(provider).startDialog(any(), any(), eq("Kitchen"), isNull(), any());
+        verify(provider).startDialog(any(), any(), eq("Office"), isNull(), any());
+        ESPHomeVoiceAssistantAudioSource source = (ESPHomeVoiceAssistantAudioSource) getAudioManagerField(
+                "audioSource");
+        assertNotSame(firstSource, source);
+        assertTrue(source.hasDialogTrigger());
+        assertNull(getAudioManagerField("voiceDialogRestartFuture"));
+    }
+
+    @Test
+    void restartsTheVoiceDialogWithoutALocationWhenTheLastLinkIsRemoved() throws Exception {
+        DialogProvider provider = voiceDialogProvider();
+        ArgumentCaptor<Runnable> onAbort = ArgumentCaptor.forClass(Runnable.class);
+        when(provider.startDialog(any(), any(), any(), any(), onAbort.capture())).thenReturn(() -> {
+        });
+        AtomicReference<@Nullable String> location = voiceLocation("Kitchen");
+        registerVoiceAssistantSourceWithMediaPlayer();
+        stopDialogWhenSourceIsUnregistered(onAbort.getValue());
+
+        location.set(null);
+        handler.channelUnlinked(voiceAssistantChannel());
+
+        verify(provider, timeout(5000)).startDialog(any(), any(), isNull(), isNull(), any());
+    }
+
+    @Test
+    void waitsForTheConversationToEndBeforeMovingTheVoiceDialog() throws Exception {
+        DialogProvider provider = voiceDialogProvider();
+        ArgumentCaptor<Runnable> onAbort = ArgumentCaptor.forClass(Runnable.class);
+        when(provider.startDialog(any(), any(), any(), any(), onAbort.capture())).thenReturn(() -> {
+        });
+        AtomicReference<@Nullable String> location = voiceLocation("Kitchen");
+        AudioSource firstSource = registerVoiceAssistantSourceWithMediaPlayer();
+        stopDialogWhenSourceIsUnregistered(onAbort.getValue());
+        AudioStream stream = openStream(firstSource);
+        invokeHandleConnected(VoiceAssistantRequest.newBuilder().setStart(true).build());
+
+        // moving the Item to another Location doesn't change the links
+        location.set("Office");
+        invokeAudioManagerMethod("checkVoiceLocation");
+        verify(audioSourceRegistration, never()).unregister();
+
+        stream.close();
+        invokeHandleConnected(VoiceAssistantRequest.newBuilder().setStart(false).build());
+
+        verify(provider, timeout(5000)).startDialog(any(), any(), eq("Office"), isNull(), any());
+    }
+
+    @Test
+    void doesNotMoveTheVoiceDialogWhileDisconnected() throws Exception {
+        DialogProvider provider = voiceDialogProvider();
+        when(provider.startDialog(any(), any(), any(), any(), any())).thenReturn(() -> {
+        });
+        AtomicReference<@Nullable String> location = voiceLocation("Kitchen");
+        registerVoiceAssistantSourceWithMediaPlayer();
+        invokeMethod("handleDisconnection",
+                new Class<?>[] { org.openhab.core.thing.ThingStatusDetail.class, String.class },
+                org.openhab.core.thing.ThingStatusDetail.COMMUNICATION_ERROR, "test");
+
+        location.set("Office");
+        invokeAudioManagerMethod("checkVoiceLocation");
+
+        verify(provider, times(1)).startDialog(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void keepsTheVoiceDialogWhenItsLocationIsUnchanged() throws Exception {
+        DialogProvider provider = voiceDialogProvider();
+        when(provider.startDialog(any(), any(), any(), any(), any())).thenReturn(() -> {
+        });
+        voiceLocation("Kitchen");
+        registerVoiceAssistantSourceWithMediaPlayer();
+
+        invokeAudioManagerMethod("checkVoiceLocation");
+
+        verify(provider, times(1)).startDialog(any(), any(), any(), any(), any());
+        verify(audioSourceRegistration, never()).unregister();
+    }
+
+    private AtomicReference<@Nullable String> voiceLocation(@Nullable String initial) {
+        AtomicReference<@Nullable String> location = new AtomicReference<>(initial);
+        when(voiceLocationResolver.resolve(voiceAssistantChannel())).thenAnswer(invocation -> location.get());
+        return location;
+    }
+
+    private void stopDialogWhenSourceIsUnregistered(Runnable onAbort) {
+        // like openHAB
+        Mockito.doAnswer(invocation -> {
+            onAbort.run();
+            return null;
+        }).when(audioSourceRegistration).unregister();
+    }
+
+    private ChannelUID voiceAssistantChannel() {
+        return new ChannelUID(handler.getThing().getUID(), BindingConstants.CHANNEL_VOICE_ASSISTANT);
     }
 
     @Test
