@@ -115,7 +115,7 @@ public class ESPHomeHandler extends BaseThingHandler
     private ScheduledFuture<?> deepSleepWatchdogFuture;
     @Nullable
     private ScheduledFuture<?> connectionTimeoutFuture;
-    private Instant lastPong = Instant.now();
+    private Instant lastMessageReceived = Instant.now();
     @Nullable
     private ScheduledFuture<?> connectFuture;
     private final Object connectionStateLock = new Object();
@@ -662,6 +662,8 @@ public class ESPHomeHandler extends BaseThingHandler
             return;
         }
 
+        lastMessageReceived = Instant.now();
+
         if (provisioningConnection && !EncryptionKeyProvisioning.isAllowedDuringProvisioning(message)) {
             return;
         }
@@ -695,10 +697,7 @@ public class ESPHomeHandler extends BaseThingHandler
             logger.debug("[{}] Responding to ping request", logPrefix);
             frameHelper.send(PingResponse.getDefaultInstance());
         });
-        on(PingResponse.class, m -> {
-            logger.debug("[{}] Received ping response", logPrefix);
-            lastPong = Instant.now();
-        });
+        on(PingResponse.class, m -> logger.debug("[{}] Received ping response", logPrefix));
         on(DisconnectRequest.class, m -> {
             frameHelper.send(DisconnectResponse.getDefaultInstance());
             remoteDisconnect();
@@ -986,21 +985,15 @@ public class ESPHomeHandler extends BaseThingHandler
                 logger.debug("[{}] Device login complete, requesting device info", logPrefix);
 
                 if (!config.deepSleep) {
-                    // Reset last pong
-                    lastPong = Instant.now();
+                    lastMessageReceived = Instant.now();
 
                     pingWatchdogFuture = executorService.scheduleAtFixedRate(() -> {
                         synchronized (connectionStateLock) {
-                            if (lastPong.plusSeconds((long) config.maxPingTimeouts * config.pingInterval)
-                                    .isBefore(Instant.now())) {
-                                logger.warn(
-                                        "[{}] Ping responses lacking. Waited {} times {}s, total of {}s. Last pong received at {}. Assuming connection lost and disconnecting",
-                                        logPrefix, config.maxPingTimeouts, config.pingInterval,
-                                        config.maxPingTimeouts * config.pingInterval, lastPong);
-
+                            long timeoutSeconds = (long) config.maxPingTimeouts * config.pingInterval;
+                            if (lastMessageReceived.plusSeconds(timeoutSeconds).isBefore(Instant.now())) {
                                 String reason = String.format(
-                                        "ESPHome did not respond to ping requests. %d pings sent with %d s delay",
-                                        config.maxPingTimeouts, config.pingInterval);
+                                        "No ESPHome messages received for at least %d seconds. Last message received at %s",
+                                        timeoutSeconds, lastMessageReceived);
                                 handleDisconnection(ThingStatusDetail.COMMUNICATION_ERROR, reason);
                             } else {
                                 if (connectionState == ConnectionState.CONNECTED) {

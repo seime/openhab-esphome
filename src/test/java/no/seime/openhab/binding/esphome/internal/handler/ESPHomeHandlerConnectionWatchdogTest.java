@@ -3,15 +3,29 @@ package no.seime.openhab.binding.esphome.internal.handler;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+import java.time.Instant;
 import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
 import io.esphome.api.DeviceInfoResponse;
+import io.esphome.api.PingRequest;
+import io.esphome.api.PingResponse;
 import no.seime.openhab.binding.esphome.internal.MonitoredCompositeExecutorService;
 
 class ESPHomeHandlerConnectionWatchdogTest extends AbstractESPHomeHandlerTest {
+
+    @Test
+    void incomingPingRequestRefreshesLiveness() throws Exception {
+        setConnected();
+        setField("lastMessageReceived", Instant.EPOCH);
+
+        handler.onPacket(PingRequest.getDefaultInstance());
+
+        assertTrue(((Instant) getField("lastMessageReceived")).isAfter(Instant.EPOCH));
+        verify(frameHelper).send(PingResponse.getDefaultInstance());
+    }
 
     @Test
     void expiredBootstrapWatchdogCannotDisconnectConfirmationPhase() throws Exception {
