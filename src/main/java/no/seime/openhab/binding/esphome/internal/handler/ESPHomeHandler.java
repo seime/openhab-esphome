@@ -15,6 +15,7 @@ package no.seime.openhab.binding.esphome.internal.handler;
 import static no.seime.openhab.binding.esphome.internal.BindingConstants.*;
 
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -115,7 +116,7 @@ public class ESPHomeHandler extends BaseThingHandler
     private ScheduledFuture<?> deepSleepWatchdogFuture;
     @Nullable
     private ScheduledFuture<?> connectionTimeoutFuture;
-    private Instant lastPong = Instant.now();
+    private Instant lastMessageReceived = Instant.now();
     @Nullable
     private ScheduledFuture<?> connectFuture;
     private final Object connectionStateLock = new Object();
@@ -662,6 +663,8 @@ public class ESPHomeHandler extends BaseThingHandler
             return;
         }
 
+        lastMessageReceived = Instant.now();
+
         if (provisioningConnection && !EncryptionKeyProvisioning.isAllowedDuringProvisioning(message)) {
             return;
         }
@@ -695,10 +698,7 @@ public class ESPHomeHandler extends BaseThingHandler
             logger.debug("[{}] Responding to ping request", logPrefix);
             frameHelper.send(PingResponse.getDefaultInstance());
         });
-        on(PingResponse.class, m -> {
-            logger.debug("[{}] Received ping response", logPrefix);
-            lastPong = Instant.now();
-        });
+        on(PingResponse.class, m -> logger.debug("[{}] Received ping response", logPrefix));
         on(DisconnectRequest.class, m -> {
             frameHelper.send(DisconnectResponse.getDefaultInstance());
             remoteDisconnect();
@@ -986,34 +986,10 @@ public class ESPHomeHandler extends BaseThingHandler
                 logger.debug("[{}] Device login complete, requesting device info", logPrefix);
 
                 if (!config.deepSleep) {
-                    // Reset last pong
-                    lastPong = Instant.now();
+                    lastMessageReceived = Instant.now();
 
-                    pingWatchdogFuture = executorService.scheduleAtFixedRate(() -> {
-                        synchronized (connectionStateLock) {
-                            if (lastPong.plusSeconds((long) config.maxPingTimeouts * config.pingInterval)
-                                    .isBefore(Instant.now())) {
-                                logger.warn(
-                                        "[{}] Ping responses lacking. Waited {} times {}s, total of {}s. Last pong received at {}. Assuming connection lost and disconnecting",
-                                        logPrefix, config.maxPingTimeouts, config.pingInterval,
-                                        config.maxPingTimeouts * config.pingInterval, lastPong);
-
-                                String reason = String.format(
-                                        "ESPHome did not respond to ping requests. %d pings sent with %d s delay",
-                                        config.maxPingTimeouts, config.pingInterval);
-                                handleDisconnection(ThingStatusDetail.COMMUNICATION_ERROR, reason);
-                            } else {
-                                if (connectionState == ConnectionState.CONNECTED) {
-                                    try {
-                                        logger.debug("[{}] Sending ping", logPrefix);
-                                        frameHelper.send(PingRequest.getDefaultInstance());
-                                    } catch (ProtocolAPIError e) {
-                                        logger.warn("[{}] Error sending ping request", logPrefix, e);
-                                    }
-                                }
-                            }
-                        }
-                    }, config.pingInterval, config.pingInterval, TimeUnit.SECONDS,
+                    pingWatchdogFuture = executorService.scheduleAtFixedRate(this::checkPingWatchdog,
+                            config.pingInterval, config.pingInterval, TimeUnit.SECONDS,
                             String.format("[%s] Ping watchdog", logPrefix));
                 } else {
                     scheduleDeepSleepWatchdog();
@@ -1021,6 +997,25 @@ public class ESPHomeHandler extends BaseThingHandler
 
                 // Entity interrogation is decided upon receiving DeviceInfoResponse
                 frameHelper.send(DeviceInfoRequest.getDefaultInstance());
+            }
+        }
+    }
+
+    private void checkPingWatchdog() {
+        synchronized (connectionStateLock) {
+            long timeoutSeconds = (long) config.maxPingTimeouts * config.pingInterval;
+            Instant now = Instant.now();
+            if (lastMessageReceived.plusSeconds(timeoutSeconds).isBefore(now)) {
+                String reason = String.format("No ESPHome messages received for %d seconds",
+                        Duration.between(lastMessageReceived, now).getSeconds());
+                handleDisconnection(ThingStatusDetail.COMMUNICATION_ERROR, reason);
+            } else if (connectionState == ConnectionState.CONNECTED) {
+                try {
+                    logger.debug("[{}] Sending ping", logPrefix);
+                    frameHelper.send(PingRequest.getDefaultInstance());
+                } catch (ProtocolAPIError e) {
+                    logger.warn("[{}] Error sending ping request", logPrefix, e);
+                }
             }
         }
     }

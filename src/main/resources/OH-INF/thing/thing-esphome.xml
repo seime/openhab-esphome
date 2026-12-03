@@ -137,10 +137,10 @@
 				<advanced>true</advanced>
 			</parameter>
 			<parameter name="maxPingTimeouts" type="integer" min="1" required="false" groupName="timeout">
-				<label>Number of missed ping requests before deeming the device unresponsive</label>
+				<label>Number of ping intervals without incoming messages before reconnecting</label>
 				<default>4</default>
-				<description>Ie if pingInterval=10 and this value is 4, the binding will wait a total of 10*4 = 40 seconds before
-					connection is assumed broken, and reconnect starts</description>
+				<description>With a 10-second ping interval and a value of 4, the binding reconnects after at least 40 seconds
+					without receiving any API message from the device.</description>
 				<advanced>true</advanced>
 			</parameter>
 			<parameter name="connectTimeout" type="integer" min="1" required="false" groupName="timeout">
