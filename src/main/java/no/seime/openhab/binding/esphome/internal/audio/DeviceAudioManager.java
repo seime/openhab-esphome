@@ -24,6 +24,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 import org.apache.commons.lang3.StringUtils;
 import org.eclipse.jdt.annotation.NonNullByDefault;
@@ -59,6 +60,8 @@ public class DeviceAudioManager {
 
     private static final int VOICE_DIALOG_RETRY_MIN_MS = 5000;
     private static final int VOICE_DIALOG_RETRY_MAX_MS = 60000;
+    // how often to check again for a location change while a conversation runs
+    static final int VOICE_LOCATION_RETRY_MS = 2000;
 
     private final Logger logger = LoggerFactory.getLogger(DeviceAudioManager.class);
 
@@ -68,6 +71,7 @@ public class DeviceAudioManager {
     private final NetworkAddressService networkAddressService;
     private final BindingConfiguration bindingConfiguration;
     private final BooleanSupplier voiceDialogEnabled;
+    private final Supplier<@Nullable String> voiceLocationItem;
     private final Consumer<Runnable> runIfConnected;
 
     private final Map<Integer, ListEntitiesMediaPlayerResponse> mediaPlayers = new HashMap<>();
@@ -78,25 +82,30 @@ public class DeviceAudioManager {
     private @Nullable ServiceRegistration<AudioSource> audioSourceRegistration;
     private final Object voiceDialogLock = new Object();
     private @Nullable ScheduledFuture<?> voiceDialogRestartFuture;
+    private @Nullable ScheduledFuture<?> voiceLocationRetryFuture;
     private final ExponentialBackoff voiceDialogBackoff = new ExponentialBackoff(VOICE_DIALOG_RETRY_MIN_MS,
             VOICE_DIALOG_RETRY_MAX_MS);
     private boolean voiceDialogRetryWarned;
+    private @Nullable String voiceDialogLocationItem;
     private int voiceAssistantFeatureFlags;
 
     /**
      * @param voiceDialogEnabled whether the Thing is configured to run an openHAB voice dialog
+     * @param voiceLocationItem the Location item of the room the device is in, or null
      * @param runIfConnected runs the task under the handler's connection lock, but only while the device is connected
      *            and interrogated
      */
     public DeviceAudioManager(ESPHomeHandler handler, BundleContext bundleContext, AudioHTTPServer audioHTTPServer,
             NetworkAddressService networkAddressService, BindingConfiguration bindingConfiguration,
-            BooleanSupplier voiceDialogEnabled, Consumer<Runnable> runIfConnected) {
+            BooleanSupplier voiceDialogEnabled, Supplier<@Nullable String> voiceLocationItem,
+            Consumer<Runnable> runIfConnected) {
         this.handler = handler;
         this.bundleContext = bundleContext;
         this.audioHTTPServer = audioHTTPServer;
         this.networkAddressService = networkAddressService;
         this.bindingConfiguration = bindingConfiguration;
         this.voiceDialogEnabled = voiceDialogEnabled;
+        this.voiceLocationItem = voiceLocationItem;
         this.runIfConnected = runIfConnected;
     }
 
@@ -149,6 +158,61 @@ public class DeviceAudioManager {
         refreshAudioSink();
         refreshAudioSource();
         refreshVoiceDialog();
+    }
+
+    /**
+     * Restarts the voice dialog if the device's location changed since the dialog started. A running conversation
+     * isn't interrupted.
+     */
+    public void scheduleVoiceLocationCheck() {
+        handler.schedule(this::checkVoiceLocation, 0, TimeUnit.MILLISECONDS);
+    }
+
+    private void checkVoiceLocation() {
+        runIfConnected.accept(this::restartVoiceDialogIfMoved);
+    }
+
+    private void restartVoiceDialogIfMoved() {
+        ESPHomeVoiceAssistantAudioSource source = audioSource;
+        if (source == null || !source.hasDialogTrigger()) {
+            return;
+        }
+        String locationItem = voiceLocationItem.get();
+        if (Objects.equals(locationItem, voiceDialogLocationItem)) {
+            return;
+        }
+        // restarting stops the conversation. The source shares the connection lock held here, so it can't start one
+        // after this check.
+        if (!source.isIdle()) {
+            // not every conversation ends with a change to IDLE, such as an unused follow-up timing out
+            scheduleVoiceLocationRetry();
+            return;
+        }
+        logger.debug("[{}] Voice location changed from {} to {}, restarting voice dialog", handler.getLogPrefix(),
+                voiceDialogLocationItem, locationItem);
+        // openHAB stops the dialog when its source goes away
+        unregisterAudioSource();
+        cancelVoiceDialogRestart();
+        refreshAudioSource();
+        refreshVoiceDialog();
+    }
+
+    private void scheduleVoiceLocationRetry() {
+        synchronized (voiceDialogLock) {
+            ScheduledFuture<?> pending = voiceLocationRetryFuture;
+            if (pending != null && !pending.isDone()) {
+                return;
+            }
+            voiceLocationRetryFuture = handler.schedule(this::checkVoiceLocation, VOICE_LOCATION_RETRY_MS,
+                    TimeUnit.MILLISECONDS);
+        }
+    }
+
+    public void reportVoiceAssistantState() {
+        ESPHomeVoiceAssistantAudioSource source = audioSource;
+        if (source != null) {
+            source.reportState();
+        }
     }
 
     /**
@@ -228,10 +292,12 @@ public class DeviceAudioManager {
         }
 
         if (audioSource == null) {
-            ESPHomeVoiceAssistantAudioSource newAudioSource = new ESPHomeVoiceAssistantAudioSource(handler);
+            ESPHomeVoiceAssistantAudioSource newAudioSource = new ESPHomeVoiceAssistantAudioSource(handler,
+                    this::scheduleVoiceLocationCheck);
             audioSourceRegistration = bundleContext.registerService(AudioSource.class, newAudioSource,
                     new Hashtable<>());
             audioSource = newAudioSource;
+            newAudioSource.reportState();
         }
     }
 
@@ -263,10 +329,11 @@ public class DeviceAudioManager {
                     : "[{}] Media player has no audio sink, not starting voice dialog", handler.getLogPrefix());
             return false;
         }
+        String locationItem = voiceLocationItem.get();
         AtomicBoolean stopped = new AtomicBoolean();
         Runnable trigger;
         try {
-            trigger = AudioDialogProviderShim.startDialog(bundleContext, sink, source,
+            trigger = AudioDialogProviderShim.startDialog(bundleContext, sink, source, locationItem,
                     () -> onVoiceDialogStopped(source, stopped), source::onDialogIdle);
         } catch (UnsupportedOperationException e) {
             logger.debug("[{}] Voice dialog not supported: {}", handler.getLogPrefix(), e.getMessage());
@@ -282,8 +349,10 @@ public class DeviceAudioManager {
             }
             source.setDialogTrigger(trigger);
         }
+        voiceDialogLocationItem = locationItem;
         audioSinks.values().forEach(s -> s.setVoiceAssistant(s == sink ? source : null));
-        logger.debug("[{}] Voice dialog started for {} and {}", handler.getLogPrefix(), source.getId(), sink.getId());
+        logger.debug("[{}] Voice dialog started for {} and {} in location {}", handler.getLogPrefix(), source.getId(),
+                sink.getId(), locationItem);
         return true;
     }
 
@@ -398,7 +467,7 @@ public class DeviceAudioManager {
         }
     }
 
-    private boolean supportsVoiceAssistantApiAudio() {
+    public boolean supportsVoiceAssistantApiAudio() {
         return (voiceAssistantFeatureFlags & VoiceAssistantFeature.API_AUDIO.getFlag()) != 0;
     }
 }

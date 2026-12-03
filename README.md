@@ -193,6 +193,16 @@ then
 end
 ```
 
+### Voice assistant channel
+
+With `voiceDialog` on, devices that stream their voice assistant's audio to openHAB get a `voiceAssistant` channel
+showing the assistant's state: `IDLE`, `LISTENING`, `PROCESSING` or `RESPONDING`.
+
+To support room-based voice requests, link this channel to an Item in a semantic Location, or in an Equipment group that
+is in a Location. The voice dialog then tells the interpreter which room the device is in, so interpreters that support
+it can apply a request like "turn on the light" to that room. Changes can take until the end of the next conversation to
+apply.
+
 ## Full Example file example
 
 ### Thing Configuration for ESPHome device

@@ -46,6 +46,7 @@ import no.seime.openhab.binding.esphome.internal.BindingConstants;
 import no.seime.openhab.binding.esphome.internal.ESPHomeVersionService;
 import no.seime.openhab.binding.esphome.internal.FirmwareUpgradeService;
 import no.seime.openhab.binding.esphome.internal.MonitoredCompositeExecutorService;
+import no.seime.openhab.binding.esphome.internal.audio.VoiceLocationResolver;
 import no.seime.openhab.binding.esphome.internal.bluetooth.ESPHomeBluetoothProxyHandler;
 import no.seime.openhab.binding.esphome.internal.bluetooth.web.BluetoothStatusPage;
 import no.seime.openhab.binding.esphome.internal.comm.ConnectionSelector;
@@ -87,6 +88,7 @@ public class ESPHomeHandlerFactory extends BaseThingHandlerFactory {
     private MonitoredCompositeExecutorService scheduler;
     private ThreadPoolExecutor threadPoolExecutor;
     private final ESPHomeSerialPortProvider serialPortProvider;
+    private final VoiceLocationResolver voiceLocationResolver;
     private KeySequentialExecutor packetExecutor;
     private ConnectionSelector connectionSelector;
     private ESPHomeVersionService versionService;
@@ -101,7 +103,8 @@ public class ESPHomeHandlerFactory extends BaseThingHandlerFactory {
             @Reference EventPublisher eventPublisher, @Reference ESPHomeMDNSHostnameResolver mdnsHostnameResolver,
             @Reference AudioHTTPServer audioHTTPServer, @Reference NetworkAddressService networkAddressService,
             @Reference Inbox inbox, @Reference ManagedThingProvider managedThingProvider,
-            @Reference ESPHomeSerialPortProvider serialPortProvider) {
+            @Reference ESPHomeSerialPortProvider serialPortProvider,
+            @Reference VoiceLocationResolver voiceLocationResolver) {
 
         this.dynamicChannelTypeProvider = dynamicChannelTypeProvider;
         this.stateDescriptionProvider = stateDescriptionProvider;
@@ -114,6 +117,7 @@ public class ESPHomeHandlerFactory extends BaseThingHandlerFactory {
         this.networkAddressService = networkAddressService;
         this.managedThingProvider = managedThingProvider;
         this.serialPortProvider = serialPortProvider;
+        this.voiceLocationResolver = voiceLocationResolver;
     }
 
     @Override
@@ -128,7 +132,7 @@ public class ESPHomeHandlerFactory extends BaseThingHandlerFactory {
                     stateDescriptionProvider, eventSubscriber, scheduler, packetExecutor, eventPublisher,
                     bindingConfiguration, getBundleContext(), versionService, firmwareUpgradeService,
                     mdnsHostnameResolver, audioHTTPServer, networkAddressService, managedThingProvider,
-                    serialPortProvider);
+                    serialPortProvider, voiceLocationResolver);
             esphomeHandlers.put(thing.getUID(), handler);
             return handler;
         } else if (BindingConstants.THING_TYPE_BLE_PROXY.equals(thingTypeUID)) {

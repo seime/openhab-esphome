@@ -28,6 +28,7 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.core.audio.AudioHTTPServer;
 import org.openhab.core.events.EventPublisher;
+import org.openhab.core.library.CoreItemFactory;
 import org.openhab.core.library.types.OpenClosedType;
 import org.openhab.core.library.types.StringType;
 import org.openhab.core.net.NetworkAddressService;
@@ -35,6 +36,7 @@ import org.openhab.core.thing.*;
 import org.openhab.core.thing.binding.BaseThingHandler;
 import org.openhab.core.thing.binding.ThingActions;
 import org.openhab.core.thing.binding.ThingHandlerCallback;
+import org.openhab.core.thing.binding.builder.ChannelBuilder;
 import org.openhab.core.thing.type.ChannelType;
 import org.openhab.core.thing.type.ChannelTypeUID;
 import org.openhab.core.types.*;
@@ -50,6 +52,7 @@ import com.jano7.executor.KeySequentialExecutor;
 import io.esphome.api.*;
 import no.seime.openhab.binding.esphome.internal.*;
 import no.seime.openhab.binding.esphome.internal.audio.DeviceAudioManager;
+import no.seime.openhab.binding.esphome.internal.audio.VoiceLocationResolver;
 import no.seime.openhab.binding.esphome.internal.bluetooth.ESPHomeBluetoothProxyHandler;
 import no.seime.openhab.binding.esphome.internal.comm.*;
 import no.seime.openhab.binding.esphome.internal.comm.ConnectionTargetResolver.ResolvedConnectionTarget;
@@ -141,6 +144,7 @@ public class ESPHomeHandler extends BaseThingHandler
 
     private final Set<ServiceRegistration<?>> thingActionServiceRegistrations = new HashSet<>();
     private final DeviceAudioManager audioManager;
+    private final VoiceLocationResolver voiceLocationResolver;
 
     private String logPrefix;
     @Nullable
@@ -158,9 +162,10 @@ public class ESPHomeHandler extends BaseThingHandler
             ESPHomeVersionService versionService, FirmwareUpgradeService firmwareUpgradeService,
             ESPHomeMDNSHostnameResolver mdnsHostnameResolver, AudioHTTPServer audioHTTPServer,
             NetworkAddressService networkAddressService, @Nullable ManagedThingProvider managedThingProvider,
-            ESPHomeSerialPortProvider serialPortProvider) {
+            ESPHomeSerialPortProvider serialPortProvider, VoiceLocationResolver voiceLocationResolver) {
         super(thing);
         this.managedThingProvider = managedThingProvider;
+        this.voiceLocationResolver = voiceLocationResolver;
         this.connectionSelector = connectionSelector;
         this.dynamicChannelTypeProvider = dynamicChannelTypeProvider;
         this.stateDescriptionProvider = stateDescriptionProvider;
@@ -176,7 +181,9 @@ public class ESPHomeHandler extends BaseThingHandler
         this.connectionTargetResolver = new ConnectionTargetResolver(mdnsHostnameResolver);
         this.serialPortProvider = serialPortProvider;
         this.audioManager = new DeviceAudioManager(this, bundleContext, audioHTTPServer, networkAddressService,
-                bindingConfiguration, () -> config != null && config.voiceDialog, this::runIfConnected);
+                bindingConfiguration, () -> config != null && config.voiceDialog,
+                () -> voiceLocationResolver.resolve(new ChannelUID(getThing().getUID(), CHANNEL_VOICE_ASSISTANT)),
+                this::runIfConnected);
 
         this.entityMessageHandlers = new EntityMessageHandlers(this);
         registerControlMessageHandlers();
@@ -498,6 +505,10 @@ public class ESPHomeHandler extends BaseThingHandler
                         || channelUID.getId().equals(BindingConstants.CHANNEL_FIRMWARE_UPDATE_AVAILABLE)) {
                     updateVersionChannels(thing.getProperties().get(Thing.PROPERTY_FIRMWARE_VERSION),
                             versionService.getLatestVersion());
+                    return;
+                }
+                if (channelUID.getId().equals(BindingConstants.CHANNEL_VOICE_ASSISTANT)) {
+                    audioManager.reportVoiceAssistantState();
                     return;
                 }
 
@@ -822,6 +833,7 @@ public class ESPHomeHandler extends BaseThingHandler
     }
 
     private void onListEntitiesDone() throws ProtocolAPIError {
+        addVoiceAssistantChannel();
         addFirmwareChannels();
 
         thingActionServiceRegistrations.add(
@@ -863,6 +875,43 @@ public class ESPHomeHandler extends BaseThingHandler
     private void addFirmwareChannels() {
         dynamicChannels.add(0, versionService.createFirmwareUpdateAvailableChannel(thing.getUID()));
         dynamicChannels.add(0, versionService.createLatestFirmwareVersionChannel(thing.getUID()));
+    }
+
+    private void addVoiceAssistantChannel() {
+        ESPHomeConfiguration config = this.config;
+        if (config != null && config.voiceDialog && audioManager.supportsVoiceAssistantApiAudio()) {
+            dynamicChannels.add(0,
+                    ChannelBuilder
+                            .create(new ChannelUID(thing.getUID(), CHANNEL_VOICE_ASSISTANT), CoreItemFactory.STRING)
+                            .withType(new ChannelTypeUID(BINDING_ID, CHANNEL_VOICE_ASSISTANT)).build());
+        }
+    }
+
+    public void updateVoiceAssistantState(String state) {
+        updateState(new ChannelUID(thing.getUID(), CHANNEL_VOICE_ASSISTANT), new StringType(state));
+    }
+
+    public void clearVoiceAssistantState() {
+        updateState(new ChannelUID(thing.getUID(), CHANNEL_VOICE_ASSISTANT), UnDefType.UNDEF);
+    }
+
+    @Override
+    public void channelLinked(ChannelUID channelUID) {
+        super.channelLinked(channelUID);
+        onChannelLinksChanged(channelUID);
+    }
+
+    @Override
+    public void channelUnlinked(ChannelUID channelUID) {
+        super.channelUnlinked(channelUID);
+        onChannelLinksChanged(channelUID);
+    }
+
+    private void onChannelLinksChanged(ChannelUID channelUID) {
+        if (CHANNEL_VOICE_ASSISTANT.equals(channelUID.getId())) {
+            // the dialog gets its location when it starts
+            audioManager.scheduleVoiceLocationCheck();
+        }
     }
 
     private void sweepOrphanedChannelTypes() {
@@ -1278,6 +1327,14 @@ public class ESPHomeHandler extends BaseThingHandler
      * Serial proxy lifecycle and writes share the connection lock so disconnect cannot race a subscription.
      */
     public Object getSerialProxyLock() {
+        return connectionStateLock;
+    }
+
+    /**
+     * The voice assistant source sends messages while holding its lock, and packets reach it under the connection
+     * lock. Sharing one lock keeps the two from deadlocking.
+     */
+    public Object getAudioLock() {
         return connectionStateLock;
     }
 

@@ -26,6 +26,7 @@ import org.osgi.framework.BundleContext;
 import com.jano7.executor.KeySequentialExecutor;
 
 import no.seime.openhab.binding.esphome.internal.*;
+import no.seime.openhab.binding.esphome.internal.audio.VoiceLocationResolver;
 import no.seime.openhab.binding.esphome.internal.comm.ConnectionSelector;
 import no.seime.openhab.binding.esphome.internal.comm.EncryptedFrameHelper;
 import no.seime.openhab.binding.esphome.internal.discovery.ESPHomeMDNSHostnameResolver;
@@ -82,7 +83,8 @@ abstract class AbstractESPHomeHandlerTest {
         handler = new ESPHomeHandler(thing, new ConnectionSelector(), channelTypeProvider, stateDescriptionProvider,
                 eventSubscriber, executor, new KeySequentialExecutor(packetProcessorExecutor), eventPublisher,
                 bindingConfiguration, bundleContext, versionService, firmwareUpgradeService, mdnsHostnameResolver,
-                audioHTTPServer, networkAddressService, managedThingProvider, serialPortProvider);
+                audioHTTPServer, networkAddressService, managedThingProvider, serialPortProvider,
+                mock(VoiceLocationResolver.class));
 
         setField("config", new ESPHomeConfiguration());
         setField("frameHelper", frameHelper);
