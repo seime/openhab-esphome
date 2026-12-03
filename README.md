@@ -229,7 +229,7 @@ I get errors like
 ### openHAB loses connection to my device
 
 with log messages like
-`[WARN ] [home.internal.handler.ESPHomeHandler] - [esphome-deviceId] Disconnecting. Reason: No ESPHome messages received for at least 40 seconds.`
+`[WARN ] [home.internal.handler.ESPHomeHandler] - [esphome-deviceId] Disconnecting. Reason: No ESPHome messages received for 41 seconds. Will reconnect in 10 seconds`
 `[INFO ] [ESPHome Socket Reader] [home.internal.comm.ESPHomeConnection] - [esphome-deviceId] Disconnecting socket.`
 
 > This can be caused by a flaky device or network connection. It can also be caused by device overload, causing it to

@@ -8,10 +8,12 @@ import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.openhab.core.thing.ThingStatusInfo;
 
 import io.esphome.api.DeviceInfoResponse;
 import io.esphome.api.PingRequest;
 import io.esphome.api.PingResponse;
+import io.esphome.api.SensorStateResponse;
 import no.seime.openhab.binding.esphome.internal.MonitoredCompositeExecutorService;
 
 class ESPHomeHandlerConnectionWatchdogTest extends AbstractESPHomeHandlerTest {
@@ -25,6 +27,45 @@ class ESPHomeHandlerConnectionWatchdogTest extends AbstractESPHomeHandlerTest {
 
         assertTrue(((Instant) getField("lastMessageReceived")).isAfter(Instant.EPOCH));
         verify(frameHelper).send(PingResponse.getDefaultInstance());
+    }
+
+    @Test
+    void incomingStateMessageRefreshesLiveness() throws Exception {
+        setConnected();
+        setField("lastMessageReceived", Instant.EPOCH);
+
+        handler.onPacket(SensorStateResponse.newBuilder().setKey(1).setState(1.0f).build());
+
+        assertTrue(((Instant) getField("lastMessageReceived")).isAfter(Instant.EPOCH));
+    }
+
+    @Test
+    void pingWatchdogDisconnectsWhenNoMessagesWithinTimeout() throws Exception {
+        setConnected();
+        // Default config: 4 timeouts * 10 s interval = 40 s
+        setField("lastMessageReceived", Instant.now().minusSeconds(41));
+
+        invokeMethod("checkPingWatchdog", new Class<?>[0]);
+
+        verify(frameHelper, never()).send(any());
+        verify(frameHelper).close();
+        assertEquals("UNINITIALIZED", getField("connectionState").toString());
+        ArgumentCaptor<ThingStatusInfo> status = ArgumentCaptor.forClass(ThingStatusInfo.class);
+        verify(callback).statusUpdated(eq(thing), status.capture());
+        assertTrue(status.getValue().getDescription().startsWith("No ESPHome messages received for 41 seconds"),
+                status.getValue().getDescription());
+    }
+
+    @Test
+    void pingWatchdogSendsPingWhileMessagesAreRecent() throws Exception {
+        setConnected();
+        setField("lastMessageReceived", Instant.now().minusSeconds(39));
+
+        invokeMethod("checkPingWatchdog", new Class<?>[0]);
+
+        verify(frameHelper).send(PingRequest.getDefaultInstance());
+        verify(frameHelper, never()).close();
+        assertEquals("CONNECTED", getField("connectionState").toString());
     }
 
     @Test

@@ -15,6 +15,7 @@ package no.seime.openhab.binding.esphome.internal.handler;
 import static no.seime.openhab.binding.esphome.internal.BindingConstants.*;
 
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -987,26 +988,8 @@ public class ESPHomeHandler extends BaseThingHandler
                 if (!config.deepSleep) {
                     lastMessageReceived = Instant.now();
 
-                    pingWatchdogFuture = executorService.scheduleAtFixedRate(() -> {
-                        synchronized (connectionStateLock) {
-                            long timeoutSeconds = (long) config.maxPingTimeouts * config.pingInterval;
-                            if (lastMessageReceived.plusSeconds(timeoutSeconds).isBefore(Instant.now())) {
-                                String reason = String.format(
-                                        "No ESPHome messages received for at least %d seconds. Last message received at %s",
-                                        timeoutSeconds, lastMessageReceived);
-                                handleDisconnection(ThingStatusDetail.COMMUNICATION_ERROR, reason);
-                            } else {
-                                if (connectionState == ConnectionState.CONNECTED) {
-                                    try {
-                                        logger.debug("[{}] Sending ping", logPrefix);
-                                        frameHelper.send(PingRequest.getDefaultInstance());
-                                    } catch (ProtocolAPIError e) {
-                                        logger.warn("[{}] Error sending ping request", logPrefix, e);
-                                    }
-                                }
-                            }
-                        }
-                    }, config.pingInterval, config.pingInterval, TimeUnit.SECONDS,
+                    pingWatchdogFuture = executorService.scheduleAtFixedRate(this::checkPingWatchdog,
+                            config.pingInterval, config.pingInterval, TimeUnit.SECONDS,
                             String.format("[%s] Ping watchdog", logPrefix));
                 } else {
                     scheduleDeepSleepWatchdog();
@@ -1014,6 +997,25 @@ public class ESPHomeHandler extends BaseThingHandler
 
                 // Entity interrogation is decided upon receiving DeviceInfoResponse
                 frameHelper.send(DeviceInfoRequest.getDefaultInstance());
+            }
+        }
+    }
+
+    private void checkPingWatchdog() {
+        synchronized (connectionStateLock) {
+            long timeoutSeconds = (long) config.maxPingTimeouts * config.pingInterval;
+            Instant now = Instant.now();
+            if (lastMessageReceived.plusSeconds(timeoutSeconds).isBefore(now)) {
+                String reason = String.format("No ESPHome messages received for %d seconds",
+                        Duration.between(lastMessageReceived, now).getSeconds());
+                handleDisconnection(ThingStatusDetail.COMMUNICATION_ERROR, reason);
+            } else if (connectionState == ConnectionState.CONNECTED) {
+                try {
+                    logger.debug("[{}] Sending ping", logPrefix);
+                    frameHelper.send(PingRequest.getDefaultInstance());
+                } catch (ProtocolAPIError e) {
+                    logger.warn("[{}] Error sending ping request", logPrefix, e);
+                }
             }
         }
     }
