@@ -927,6 +927,27 @@ class ESPHomeHandlerAudioServicesTest {
     }
 
     @Test
+    void movesTheVoiceDialogWhenAConversationEndsWithoutGoingIdle() throws Exception {
+        DialogProvider provider = voiceDialogProvider();
+        ArgumentCaptor<Runnable> onAbort = ArgumentCaptor.forClass(Runnable.class);
+        when(provider.startDialog(any(), any(), any(), any(), onAbort.capture())).thenReturn(() -> {
+        });
+        AtomicReference<@Nullable String> location = voiceLocation("Kitchen");
+        AudioSource firstSource = registerVoiceAssistantSourceWithMediaPlayer();
+        stopDialogWhenSourceIsUnregistered(onAbort.getValue());
+        // like an unused follow-up stream: it closes without the assistant state changing
+        AudioStream stream = openStream(firstSource);
+
+        location.set("Office");
+        invokeAudioManagerMethod("checkVoiceLocation");
+        verify(audioSourceRegistration, never()).unregister();
+
+        stream.close();
+
+        verify(provider, timeout(5000)).startDialog(any(), any(), eq("Office"), isNull(), any());
+    }
+
+    @Test
     void doesNotMoveTheVoiceDialogWhileDisconnected() throws Exception {
         DialogProvider provider = voiceDialogProvider();
         when(provider.startDialog(any(), any(), any(), any(), any())).thenReturn(() -> {

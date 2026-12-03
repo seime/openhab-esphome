@@ -110,7 +110,8 @@ public class ESPHomeVoiceAssistantAudioSource implements AudioSource {
     private final String label;
     private final long readerStallNanos;
 
-    private final Object lock = new Object();
+    // the handler's connection lock: messages are sent under it, and packets arrive under it
+    private final Object lock;
     private final BlockingQueue<byte[]> audioQueue = new ArrayBlockingQueue<>(AUDIO_QUEUE_CAPACITY);
     private final ExecutorService audioStreamExecutor;
     private final ExecutorService dialogExecutor;
@@ -135,7 +136,6 @@ public class ESPHomeVoiceAssistantAudioSource implements AudioSource {
     private long replyEndNanos;
     private boolean followUpWaiting;
     private @Nullable ScheduledFuture<?> followUpTimeout;
-    // separate from the source lock, as REFRESH runs under the handler's connection lock
     private final Object stateLock = new Object();
     private AssistantState assistantState = AssistantState.IDLE;
 
@@ -148,6 +148,7 @@ public class ESPHomeVoiceAssistantAudioSource implements AudioSource {
 
     ESPHomeVoiceAssistantAudioSource(ESPHomeHandler handler, Runnable onIdle, long readerStallMs) {
         this.handler = handler;
+        this.lock = handler.getAudioLock();
         this.onIdle = onIdle;
         this.readerStallNanos = TimeUnit.MILLISECONDS.toNanos(readerStallMs);
         this.id = handler.getThing().getUID() + ":source:voice_assistant";
@@ -234,12 +235,17 @@ public class ESPHomeVoiceAssistantAudioSource implements AudioSource {
     }
 
     /**
-     * @return true if no conversation is running or starting
+     * @return true if no conversation is running, starting or may continue with a follow-up
      */
     boolean isIdle() {
         synchronized (lock) {
-            return assistantState == AssistantState.IDLE && streamGroup.isEmpty() && pendingDialogRequests == 0;
+            return assistantState == AssistantState.IDLE && streamGroup.isEmpty() && pendingDialogRequests == 0
+                    && !followUpWaiting && !inFollowUpWindow();
         }
+    }
+
+    private boolean inFollowUpWindow() {
+        return replyEnded && TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - replyEndNanos) < FOLLOW_UP_WINDOW_MS;
     }
 
     private void setAssistantState(AssistantState state) {
@@ -521,8 +527,7 @@ public class ESPHomeVoiceAssistantAudioSource implements AudioSource {
         if (dialogTrigger == null || streaming || pendingDialogRequests > 0) {
             return false;
         }
-        return replyState == ReplyState.PLAYING || replyState == ReplyState.DEVICE_PLAYING || (replyEnded
-                && TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - replyEndNanos) < FOLLOW_UP_WINDOW_MS);
+        return replyState == ReplyState.PLAYING || replyState == ReplyState.DEVICE_PLAYING || inFollowUpWindow();
     }
 
     private void startFollowUp() {
@@ -685,6 +690,13 @@ public class ESPHomeVoiceAssistantAudioSource implements AudioSource {
             unsubscribe();
             audioStreamExecutor.shutdownNow();
             dialogExecutor.shutdown();
+        }
+        synchronized (stateLock) {
+            // a conversation cut off by a disconnect never reaches IDLE
+            if (assistantState != AssistantState.IDLE) {
+                assistantState = AssistantState.IDLE;
+                handler.clearVoiceAssistantState();
+            }
         }
     }
 

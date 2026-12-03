@@ -60,6 +60,8 @@ public class DeviceAudioManager {
 
     private static final int VOICE_DIALOG_RETRY_MIN_MS = 5000;
     private static final int VOICE_DIALOG_RETRY_MAX_MS = 60000;
+    // how often to check again for a location change while a conversation runs
+    static final int VOICE_LOCATION_RETRY_MS = 2000;
 
     private final Logger logger = LoggerFactory.getLogger(DeviceAudioManager.class);
 
@@ -80,6 +82,7 @@ public class DeviceAudioManager {
     private @Nullable ServiceRegistration<AudioSource> audioSourceRegistration;
     private final Object voiceDialogLock = new Object();
     private @Nullable ScheduledFuture<?> voiceDialogRestartFuture;
+    private @Nullable ScheduledFuture<?> voiceLocationRetryFuture;
     private final ExponentialBackoff voiceDialogBackoff = new ExponentialBackoff(VOICE_DIALOG_RETRY_MIN_MS,
             VOICE_DIALOG_RETRY_MAX_MS);
     private boolean voiceDialogRetryWarned;
@@ -175,8 +178,14 @@ public class DeviceAudioManager {
             return;
         }
         String locationItem = voiceLocationItem.get();
-        // restarting stops the conversation, so the source checks again once it is idle
-        if (Objects.equals(locationItem, voiceDialogLocationItem) || !source.isIdle()) {
+        if (Objects.equals(locationItem, voiceDialogLocationItem)) {
+            return;
+        }
+        // restarting stops the conversation. The source shares the connection lock held here, so it can't start one
+        // after this check.
+        if (!source.isIdle()) {
+            // not every conversation ends with a change to IDLE, such as an unused follow-up timing out
+            scheduleVoiceLocationRetry();
             return;
         }
         logger.debug("[{}] Voice location changed from {} to {}, restarting voice dialog", handler.getLogPrefix(),
@@ -186,6 +195,17 @@ public class DeviceAudioManager {
         cancelVoiceDialogRestart();
         refreshAudioSource();
         refreshVoiceDialog();
+    }
+
+    private void scheduleVoiceLocationRetry() {
+        synchronized (voiceDialogLock) {
+            ScheduledFuture<?> pending = voiceLocationRetryFuture;
+            if (pending != null && !pending.isDone()) {
+                return;
+            }
+            voiceLocationRetryFuture = handler.schedule(this::checkVoiceLocation, VOICE_LOCATION_RETRY_MS,
+                    TimeUnit.MILLISECONDS);
+        }
     }
 
     public void reportVoiceAssistantState() {

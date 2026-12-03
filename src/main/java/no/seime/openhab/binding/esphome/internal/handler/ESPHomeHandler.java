@@ -891,6 +891,10 @@ public class ESPHomeHandler extends BaseThingHandler
         updateState(new ChannelUID(thing.getUID(), CHANNEL_VOICE_ASSISTANT), new StringType(state));
     }
 
+    public void clearVoiceAssistantState() {
+        updateState(new ChannelUID(thing.getUID(), CHANNEL_VOICE_ASSISTANT), UnDefType.UNDEF);
+    }
+
     @Override
     public void channelLinked(ChannelUID channelUID) {
         super.channelLinked(channelUID);
@@ -1328,6 +1332,14 @@ public class ESPHomeHandler extends BaseThingHandler
      * Serial proxy lifecycle and writes share the connection lock so disconnect cannot race a subscription.
      */
     public Object getSerialProxyLock() {
+        return connectionStateLock;
+    }
+
+    /**
+     * The voice assistant source sends messages while holding its lock, and packets reach it under the connection
+     * lock. Sharing one lock keeps the two from deadlocking.
+     */
+    public Object getAudioLock() {
         return connectionStateLock;
     }
 

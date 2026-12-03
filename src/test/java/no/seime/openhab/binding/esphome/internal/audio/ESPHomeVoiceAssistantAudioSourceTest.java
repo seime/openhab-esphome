@@ -79,6 +79,7 @@ class ESPHomeVoiceAssistantAudioSourceTest {
     void setUp() {
         when(handler.getThing()).thenReturn(new ThingImpl(BindingConstants.THING_TYPE_DEVICE, "device"));
         when(handler.getLogPrefix()).thenReturn("device");
+        when(handler.getAudioLock()).thenReturn(new Object());
         when(handler.schedule(any(), anyLong(), any())).thenAnswer(invocation -> {
             TimeUnit unit = invocation.getArgument(2);
             ScheduledTask task = new ScheduledTask(invocation.getArgument(0), unit.toMillis(invocation.getArgument(1)));
@@ -228,6 +229,36 @@ class ESPHomeVoiceAssistantAudioSourceTest {
 
         takeScheduled(ESPHomeVoiceAssistantAudioSource.REPLY_TIMEOUT_SECONDS * 1000).run();
         assertTrue(source.isIdle());
+    }
+
+    @Test
+    void isNotIdleWhileOpenHABMayListenForAFollowUp() throws Exception {
+        startDialogRun().close();
+        assertEquals(ReplyPlayback.SINK, source.startReply(null, () -> {
+        }));
+        source.endReply();
+
+        verify(handler).updateVoiceAssistantState("IDLE");
+        // openHAB may open the follow-up stream just after the reply
+        assertFalse(source.isIdle());
+    }
+
+    @Test
+    void clearsTheStateWhenClosedMidConversation() throws Exception {
+        startDialogRun().close();
+        verify(handler).updateVoiceAssistantState("PROCESSING");
+
+        source.close();
+
+        verify(handler).clearVoiceAssistantState();
+        verify(onIdle, never()).run();
+    }
+
+    @Test
+    void keepsTheStateWhenClosedWhileIdle() {
+        source.close();
+
+        verify(handler, never()).clearVoiceAssistantState();
     }
 
     @Test
