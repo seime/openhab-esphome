@@ -75,6 +75,8 @@ final class EntityMessageHandlers {
                 EventResponse.class);
         register(EntityTypes.MEDIA_PLAYER, new MediaPlayerMessageHandler(handler),
                 ListEntitiesMediaPlayerResponse.class, MediaPlayerStateResponse.class);
+        register(EntityTypes.UPDATE, new UpdateMessageHandler(handler), ListEntitiesUpdateResponse.class,
+                UpdateStateResponse.class);
     }
 
     private void register(String entityType,
