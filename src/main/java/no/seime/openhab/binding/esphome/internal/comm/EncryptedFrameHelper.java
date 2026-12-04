@@ -22,6 +22,7 @@ import java.util.Arrays;
 import java.util.Base64;
 import java.util.UUID;
 
+import javax.crypto.AEADBadTagException;
 import javax.crypto.BadPaddingException;
 import javax.crypto.ShortBufferException;
 
@@ -301,9 +302,14 @@ public class EncryptedFrameHelper {
                 }
             }));
             return true;
-        } catch (BadPaddingException e) {
+        } catch (AEADBadTagException e) {
             // The device's handshake response failed authentication, which means the PSK does not match
             listener.onParseError(CommunicationError.ENCRYPTION_KEY_INVALID);
+            return false;
+        } catch (BadPaddingException e) {
+            // Any other rejection of the response (e.g. a null ephemeral key) is malformed, not a key mismatch
+            logger.warn("[{}] Invalid handshake response: {}", logPrefix, e.getMessage());
+            listener.onParseError(CommunicationError.HANDSHAKE_FAILED);
             return false;
         } catch (ShortBufferException e) {
             throw new ProtocolAPIError(e.getMessage(), e);
@@ -422,7 +428,16 @@ public class EncryptedFrameHelper {
         }
         synchronized (sendLock) {
             // Encrypt and write under the same lock so frames hit the wire in nonce order
-            connection.send(encodeFrame(message));
+            ByteBuffer frame = encodeFrame(message);
+            try {
+                connection.send(frame);
+            } catch (ProtocolAPIError e) {
+                // The frame used a nonce and may be partly written, so the device can no longer decode the stream
+                connection.close();
+                String reason = String.valueOf(e.getMessage());
+                scheduler.execute(new KeyRunnable<>(connectionId, () -> listener.onEndOfStream(reason)));
+                throw e;
+            }
         }
     }
 

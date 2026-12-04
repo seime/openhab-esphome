@@ -5,6 +5,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
@@ -225,11 +228,61 @@ class EncryptedFrameHelperTest {
     }
 
     @Test
+    void handshakeResponseFailingAuthenticationMeansInvalidKey() throws Exception {
+        EncryptedFrameHelper handshaking = startHandshake();
+        byte[] ephemeral = new byte[32];
+        Arrays.fill(ephemeral, (byte) 9);
+        handshaking.processReceivedData(writeMode(rawFrame(handshakeResponse(ephemeral))));
+
+        verify(listener).onParseError(CommunicationError.ENCRYPTION_KEY_INVALID);
+        verifyNoMoreInteractions(listener);
+    }
+
+    @Test
+    void malformedHandshakeResponseIsNotReportedAsInvalidKey() throws Exception {
+        EncryptedFrameHelper handshaking = startHandshake();
+        // An all-zero ephemeral key is rejected by the Noise library before any authentication
+        handshaking.processReceivedData(writeMode(rawFrame(handshakeResponse(new byte[32]))));
+
+        verify(listener).onParseError(CommunicationError.HANDSHAKE_FAILED);
+        verifyNoMoreInteractions(listener);
+    }
+
+    @Test
+    void failedWriteClosesConnectionAndReportsDisconnect() throws Exception {
+        ESPHomeConnection connection = mock(ESPHomeConnection.class);
+        doThrow(new ProtocolAPIError("Timed out")).when(connection).send(any(ByteBuffer.class));
+        setField(helper, "connection", connection);
+
+        assertThrows(ProtocolAPIError.class, () -> helper.send(PingRequest.getDefaultInstance()));
+
+        verify(connection).close();
+        verify(listener).onEndOfStream(anyString());
+        verifyNoMoreInteractions(listener);
+    }
+
+    @Test
     void validatesEncryptionKey() {
         assertTrue(EncryptedFrameHelper.isValidEncryptionKey(Base64.getEncoder().encodeToString(new byte[32])));
         assertFalse(EncryptedFrameHelper.isValidEncryptionKey(Base64.getEncoder().encodeToString(new byte[16])));
         assertFalse(EncryptedFrameHelper.isValidEncryptionKey("not base64!"));
         assertFalse(EncryptedFrameHelper.isValidEncryptionKey(null));
+    }
+
+    /** A helper with a valid key that has answered the server hello and waits for the handshake response */
+    private EncryptedFrameHelper startHandshake() throws Exception {
+        EncryptedFrameHelper handshaking = new EncryptedFrameHelper(mock(ConnectionSelector.class), listener,
+                Base64.getEncoder().encodeToString(new byte[32]), null, "test",
+                new KeySequentialExecutor(Runnable::run));
+        handshaking.onConnected();
+        handshaking.processReceivedData(
+                writeMode(rawFrame(new byte[] { EncryptedFrameHelper.PROTOCOL_ENCRYPTED, 'd', 0 })));
+        return handshaking;
+    }
+
+    /** [0x00 OK][device ephemeral key][encrypted empty payload, i.e. only the MAC] */
+    private static byte[] handshakeResponse(byte[] ephemeral) {
+        return concat(concat(new byte[] { 0 }, ephemeral), new byte[16]);
     }
 
     private static SerialProxyDataReceived dataReceived(String data) {
