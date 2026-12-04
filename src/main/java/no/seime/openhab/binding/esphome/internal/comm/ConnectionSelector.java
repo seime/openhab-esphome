@@ -15,7 +15,7 @@ public class ConnectionSelector {
     private final Logger logger = LoggerFactory.getLogger(ConnectionSelector.class);
 
     private final Selector selector;
-    private boolean keepRunning = true;
+    private volatile boolean keepRunning = true;
     private boolean selectorOpen;
 
     public ConnectionSelector() throws IOException {
@@ -43,8 +43,14 @@ public class ConnectionSelector {
                     logger.debug("Selector closed, stopping thread");
                     keepRunning = false;
                 } catch (Exception e) {
-                    logger.error("Error while selecting, stopping thread", e);
-                    keepRunning = false;
+                    // This thread serves every device; keep it alive
+                    logger.error("Error while selecting", e);
+                    try {
+                        Thread.sleep(100);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        keepRunning = false;
+                    }
                 }
             }
             logger.debug(
@@ -59,14 +65,14 @@ public class ConnectionSelector {
         try {
             logger.trace("Processing key readable={}, connectable={}", key.isReadable(), key.isConnectable());
             SocketChannel channel = (SocketChannel) key.channel();
-            if (key.isConnectable() && channel.isConnectionPending()) {
-                boolean connected = channel.finishConnect();
-                if (connected) {
+            if (!key.isValid()) {
+                return;
+            }
+            if (key.isConnectable()) {
+                if (channel.finishConnect()) {
                     key.interestOps(SelectionKey.OP_READ);
                     frameHelper.onConnected();
                 }
-            } else if (key.isWritable()) {
-                frameHelper.onConnected();
             } else if (key.isReadable()) {
                 ByteBuffer buffer = ByteBuffer.allocate(READ_BUFFER_SIZE);
                 int read = channel.read(buffer);
@@ -76,8 +82,7 @@ public class ConnectionSelector {
                     frameHelper.endOfStream("No more bytes available in connection stream");
                 } else {
                     if (read == READ_BUFFER_SIZE) {
-                        logger.warn(
-                                "Socket read provided more data than buffer capacity of {}. Buffer capacity should be increased. Things still work, but performance is suboptimal. File a report on github to the developer",
+                        logger.trace("Socket read filled the read buffer of {} bytes, more data pending",
                                 READ_BUFFER_SIZE);
                     }
 
@@ -98,6 +103,8 @@ public class ConnectionSelector {
             logger.trace("Received data");
             frameHelper.processReceivedData(buffer);
         } catch (Exception e) {
+            logger.warn("Error processing received data, closing connection: {}", e.toString());
+            logger.debug("Error processing received data", e);
             channel.close();
             frameHelper.onParseError(CommunicationError.PACKET_ERROR);
         }
@@ -116,15 +123,14 @@ public class ConnectionSelector {
         }
     }
 
-    public void register(SocketChannel socketChannel, EncryptedFrameHelper frameHelper) {
-        try {
-            SelectionKey key = socketChannel.register(selector,
-                    SelectionKey.OP_CONNECT | SelectionKey.OP_READ | SelectionKey.OP_WRITE);
-            key.attach(frameHelper);
-            selector.wakeup();
-        } catch (IOException e) {
-            logger.warn("Error while registering channel", e);
-        }
+    /**
+     * @param connected true if the non-blocking connect already completed, so only reads are of interest
+     */
+    public void register(SocketChannel socketChannel, EncryptedFrameHelper frameHelper, boolean connected)
+            throws IOException {
+        // Attach in register() so the selector never sees the key without its frame helper
+        socketChannel.register(selector, connected ? SelectionKey.OP_READ : SelectionKey.OP_CONNECT, frameHelper);
+        selector.wakeup();
     }
 
     public void unregister(SocketChannel socketChannel) {

@@ -37,6 +37,7 @@ import io.esphome.api.DisconnectResponse;
 import io.esphome.api.NoiseEncryptionSetKeyResponse;
 import io.esphome.api.PingRequest;
 import io.esphome.api.PingResponse;
+import no.seime.openhab.binding.esphome.internal.comm.EncryptedFrameHelper;
 import no.seime.openhab.binding.esphome.internal.comm.ProtocolAPIError;
 
 /**
@@ -69,6 +70,9 @@ final class EncryptionKeyProvisioning {
      * @throws ProtocolAPIError if the key is not valid base64 or is the public bootstrap key
      */
     static void rejectProvisioningKey(String encryptionKey) throws ProtocolAPIError {
+        if (!EncryptedFrameHelper.isValidEncryptionKey(encryptionKey)) {
+            throw new ProtocolAPIError("Invalid encryption key: must be base64 encoded and 32 bytes long");
+        }
         try {
             if (Arrays.equals(Base64.getDecoder().decode(encryptionKey), new byte[32])) {
                 throw new ProtocolAPIError(
