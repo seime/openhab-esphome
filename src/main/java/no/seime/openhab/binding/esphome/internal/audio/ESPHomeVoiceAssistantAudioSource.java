@@ -112,7 +112,11 @@ public class ESPHomeVoiceAssistantAudioSource implements AudioSource {
 
     // the handler's connection lock: messages are sent under it, and packets arrive under it
     private final Object lock;
-    private final BlockingQueue<byte[]> audioQueue = new ArrayBlockingQueue<>(AUDIO_QUEUE_CAPACITY);
+    /**
+     * Audio of the current session. Each session gets its own queue, so a worker of an earlier session that is still
+     * running cannot take audio meant for the current one.
+     */
+    private volatile BlockingQueue<byte[]> audioQueue = new ArrayBlockingQueue<>(AUDIO_QUEUE_CAPACITY);
     private final ExecutorService audioStreamExecutor;
     private final ExecutorService dialogExecutor;
     private final Set<ReadTrackingStream> openStreams = ConcurrentHashMap.newKeySet();
@@ -379,7 +383,8 @@ public class ESPHomeVoiceAssistantAudioSource implements AudioSource {
         }
 
         try {
-            audioQueue.clear();
+            BlockingQueue<byte[]> sessionQueue = new ArrayBlockingQueue<>(AUDIO_QUEUE_CAPACITY);
+            audioQueue = sessionQueue;
             openStreams.forEach(ReadTrackingStream::restartStallTimer);
             // the device can send audio as soon as it gets the response
             streaming = true;
@@ -393,7 +398,7 @@ public class ESPHomeVoiceAssistantAudioSource implements AudioSource {
                 setAssistantState(AssistantState.LISTENING);
             }
             PipedAudioStream.Group activeGroup = streamGroup;
-            workerFuture = audioStreamExecutor.submit(() -> processAudioQueue(activeGroup));
+            workerFuture = audioStreamExecutor.submit(() -> processAudioQueue(sessionQueue, activeGroup));
         } catch (ProtocolAPIError e) {
             logger.debug("[{}] Failed to accept voice assistant request", handler.getLogPrefix(), e);
             endSession();
@@ -407,24 +412,29 @@ public class ESPHomeVoiceAssistantAudioSource implements AudioSource {
             return;
         }
 
+        BlockingQueue<byte[]> queue = audioQueue;
         if (!audio.getData().isEmpty()) {
             byte[] data = audio.getData().toByteArray();
-            while (!audioQueue.offer(data)) {
-                audioQueue.poll(); // Evict oldest frame to prevent unbounded memory growth & keep latency low
+            while (!queue.offer(data)) {
+                queue.poll(); // Evict oldest frame to prevent unbounded memory growth & keep latency low
             }
         }
 
         if (audio.getEnd()) {
-            while (!audioQueue.offer(END_OF_STREAM_MARKER)) {
-                audioQueue.poll(); // Evict oldest frame to prevent END_OF_STREAM_MARKER being dropped silently
-            }
+            endQueue(queue);
         }
     }
 
-    private void processAudioQueue(PipedAudioStream.Group targetGroup) {
+    private static void endQueue(BlockingQueue<byte[]> queue) {
+        while (!queue.offer(END_OF_STREAM_MARKER)) {
+            queue.poll(); // Evict oldest frame to prevent END_OF_STREAM_MARKER being dropped silently
+        }
+    }
+
+    private void processAudioQueue(BlockingQueue<byte[]> queue, PipedAudioStream.Group targetGroup) {
         try {
             while (streaming && !Thread.currentThread().isInterrupted()) {
-                byte[] chunk = audioQueue.take();
+                byte[] chunk = queue.take();
                 if (chunk == END_OF_STREAM_MARKER || chunk.length == 0) {
                     break;
                 }
@@ -795,7 +805,10 @@ public class ESPHomeVoiceAssistantAudioSource implements AudioSource {
             future.cancel(true);
             workerFuture = null;
         }
-        audioQueue.clear();
+        // A worker may still start after the cancel, or miss its interrupt: the marker ends it either way
+        BlockingQueue<byte[]> queue = audioQueue;
+        queue.clear();
+        endQueue(queue);
         streamGroup.close();
         streamGroup = PipedAudioStream.newGroup(AUDIO_FORMAT, PIPE_SIZE);
         // closing the group doesn't close its streams, and their readers can still finish reading
