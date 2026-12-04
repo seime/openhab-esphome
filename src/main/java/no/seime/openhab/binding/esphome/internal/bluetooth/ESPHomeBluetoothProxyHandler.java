@@ -214,6 +214,20 @@ public class ESPHomeBluetoothProxyHandler extends AbstractBluetoothBridgeHandler
                 espHomeHandlers.stream().map(e -> e.getThing().getUID()).toList());
     }
 
+    /**
+     * Called by an ESPHome device handler when its API connection to the ESP is lost. The ESP's BLE connections and
+     * advertisement subscription are gone with it, even if the device reconnects before the next poll of
+     * {@link #updateESPHomeDeviceList()} would notice that it was offline. The handler is therefore removed from the
+     * list right away, so the next poll after it is ONLINE again subscribes to advertisements anew, and BLE devices
+     * connected through it are released so their things can reconnect.
+     */
+    public void handleESPHomeHandlerDisconnected(ESPHomeHandler handler) {
+        synchronized (this) {
+            espHomeHandlers.remove(handler);
+        }
+        notifyDevicesOfLostHandler(handler);
+    }
+
     private void notifyDevicesOfLostHandler(ESPHomeHandler handler) {
         connectionSlots.remove(handler.getThing().getUID());
         List<Long> lostAddresses = deviceToHandler.entrySet().stream().filter(entry -> entry.getValue() == handler)

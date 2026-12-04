@@ -11,6 +11,7 @@ import java.util.Map;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.openhab.binding.bluetooth.BluetoothDevice.ConnectionState;
 import org.openhab.core.config.core.Configuration;
 import org.openhab.core.thing.Bridge;
 import org.openhab.core.thing.Thing;
@@ -19,6 +20,7 @@ import org.openhab.core.thing.ThingStatus;
 import org.openhab.core.thing.ThingUID;
 
 import io.esphome.api.BluetoothConnectionsFreeResponse;
+import io.esphome.api.BluetoothDeviceConnectionResponse;
 import no.seime.openhab.binding.esphome.internal.BindingConstants;
 import no.seime.openhab.binding.esphome.internal.MonitoredCompositeExecutorService;
 import no.seime.openhab.binding.esphome.internal.bluetooth.BluetoothConnectionHistory.EventType;
@@ -135,6 +137,23 @@ public class ESPHomeBluetoothProxyHandlerTest {
         assertEquals(0, proxy.getConnectionCandidates(ADDRESS).get(0).freeSlots());
         freeSlots(espA, 2);
         assertEquals(2, proxy.getConnectionCandidates(ADDRESS).get(0).freeSlots());
+    }
+
+    @Test
+    void disconnectedEspReleasesItsBleConnections() {
+        proxy.updateDeviceLocation(ADDRESS, -50, espA);
+        ESPHomeBluetoothDevice device = proxy.getDevice(BluetoothAddressUtil.createAddress(ADDRESS));
+        assertTrue(device.connect());
+        device.handleConnectionsMessage(BluetoothDeviceConnectionResponse.newBuilder().setAddress(ADDRESS)
+                .setConnected(true).setMtu(23).build());
+        assertEquals(ConnectionState.CONNECTED, device.getConnectionState());
+        // while bound to espA, a connect is refused
+        assertFalse(device.connect());
+
+        proxy.handleESPHomeHandlerDisconnected(espA);
+
+        assertEquals(ConnectionState.DISCONNECTED, device.getConnectionState());
+        assertTrue(device.connect());
     }
 
     private Thing bluetoothThing(String uid, String address) {

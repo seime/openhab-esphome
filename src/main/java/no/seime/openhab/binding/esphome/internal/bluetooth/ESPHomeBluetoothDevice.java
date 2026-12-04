@@ -79,6 +79,8 @@ public class ESPHomeBluetoothDevice extends BaseBluetoothDevice {
     private final Object connectMonitor = new Object();
     // True from connect() until the device is connected or the connect has finally failed
     private boolean connectPending;
+    // True once a connect() refused because of the current binding to an ESP was logged at INFO
+    private boolean refusedConnectLogged;
     // True when the last connect() finally failed; makes awaitConnection() return early
     private boolean connectFailed;
     private int connectAttempts;
@@ -393,10 +395,20 @@ public class ESPHomeBluetoothDevice extends BaseBluetoothDevice {
             // or the ESP itself goes offline.
             ESPHomeHandler currentHandler = lockToHandler;
             if (currentHandler != null || connectPending) {
-                logger.debug("[{}] connect() called while {} via ESPHome proxy {}", address, connectionState,
-                        currentHandler == null ? "(waiting for a free slot)" : currentHandler.getThing().getUID());
+                String via = currentHandler == null ? "(waiting for a free slot)"
+                        : currentHandler.getThing().getUID().toString();
+                if (refusedConnectLogged) {
+                    logger.debug("[{}] connect() called while {} via ESPHome proxy {}", address, connectionState, via);
+                } else {
+                    // Once per binding: callers retry, and a binding that never ends would otherwise only show at
+                    // debug level
+                    refusedConnectLogged = true;
+                    logger.info("Bluetooth thing {} cannot connect to {}: still {} via ESPHome device {}",
+                            describeThings(), address, connectionState, via);
+                }
                 return false;
             }
+            refusedConnectLogged = false;
             if (proxyHandler.getConnectionCandidates(getAddressAsLong()).isEmpty()) {
                 logger.warn("[{}] No ESPHome proxy device available for connect", address);
                 return false;

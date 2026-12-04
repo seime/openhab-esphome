@@ -641,6 +641,16 @@ public class ESPHomeHandler extends BaseThingHandler
             connectionState = ConnectionState.UNINITIALIZED;
             resolvedIpAddressForCurrentConnection = null;
 
+            // The advertisement subscription and all BLE connections end with the API connection. Tell the proxy now:
+            // a reconnect within its poll interval would otherwise go unnoticed, leaving BLE devices bound to
+            // connections that no longer exist and the ESP without an advertisement subscription. Asynchronously,
+            // because the proxy notifies Bluetooth thing handlers, which must not run under connectionStateLock.
+            bluetoothProxyStarted = false;
+            ESPHomeBluetoothProxyHandler proxyHandler = espHomeBluetoothProxyHandler;
+            if (proxyHandler != null) {
+                executorService.execute(() -> proxyHandler.handleESPHomeHandlerDisconnected(this));
+            }
+
             if (!config.deepSleep || (provisioningConnection && hasEffectiveKey())) {
                 setUndefToAllChannels();
 
