@@ -3,6 +3,8 @@ package no.seime.openhab.binding.esphome.internal.bluetooth;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -60,6 +62,7 @@ public class ESPHomeBluetoothProxyHandlerTest {
         when(thing.getHandler()).thenReturn(handler);
         when(thing.getThingTypeUID()).thenReturn(BindingConstants.THING_TYPE_DEVICE);
         when(thing.getLabel()).thenReturn("ESP " + thingUID.getId());
+        when(thing.isEnabled()).thenReturn(true);
         when(thing.getStatus()).thenReturn(ThingStatus.ONLINE);
         when(thing.getConfiguration())
                 .thenReturn(new Configuration(Map.of(BindingConstants.CONFIG_ENABLE_BLUETOOTH_PROXY, true)));
@@ -150,10 +153,73 @@ public class ESPHomeBluetoothProxyHandlerTest {
         // while bound to espA, a connect is refused
         assertFalse(device.connect());
 
-        proxy.handleESPHomeHandlerDisconnected(espA);
+        proxy.handleESPHomeHandlerDisconnected(espA, 2);
 
         assertEquals(ConnectionState.DISCONNECTED, device.getConnectionState());
         assertTrue(device.connect());
+    }
+
+    @Test
+    void lateDisconnectCleanupKeepsConnectionsMadeAfterReconnect() {
+        // espA lost connection generation 1 (now 2), reconnected (3) and the device connected through it
+        when(espA.getConnectionGeneration()).thenReturn(3L);
+        ESPHomeBluetoothDevice device = connectedDevice(espA);
+
+        proxy.handleESPHomeHandlerDisconnected(espA, 2);
+
+        assertEquals(ConnectionState.CONNECTED, device.getConnectionState());
+        assertFalse(device.connect());
+    }
+
+    @Test
+    void lateDisconnectCleanupKeepsResubscribedEspListed() throws Exception {
+        when(espA.listenForBLEAdvertisements(proxy)).thenReturn(true);
+        pollEsps();
+        assertTrue(listedEsps().contains(espA));
+
+        // espA reconnected and was subscribed again before the cleanup of the lost connection ran
+        when(espA.isBluetoothProxyStarted()).thenReturn(true);
+        proxy.handleESPHomeHandlerDisconnected(espA, 2);
+        assertTrue(listedEsps().contains(espA));
+
+        when(espA.isBluetoothProxyStarted()).thenReturn(false);
+        proxy.handleESPHomeHandlerDisconnected(espA, 2);
+        assertFalse(listedEsps().contains(espA));
+    }
+
+    @Test
+    void espIsOnlyListedOnceSubscribed() throws Exception {
+        // e.g. the ESP disconnected after the poll saw it ONLINE
+        when(espA.listenForBLEAdvertisements(proxy)).thenReturn(false);
+        pollEsps();
+        assertFalse(listedEsps().contains(espA));
+
+        when(espA.listenForBLEAdvertisements(proxy)).thenReturn(true);
+        pollEsps();
+        assertTrue(listedEsps().contains(espA));
+    }
+
+    private ESPHomeBluetoothDevice connectedDevice(ESPHomeHandler esp) {
+        proxy.updateDeviceLocation(ADDRESS, -50, esp);
+        ESPHomeBluetoothDevice device = proxy.getDevice(BluetoothAddressUtil.createAddress(ADDRESS));
+        assertTrue(device.connect());
+        device.handleConnectionsMessage(BluetoothDeviceConnectionResponse.newBuilder().setAddress(ADDRESS)
+                .setConnected(true).setMtu(23).build());
+        assertEquals(ConnectionState.CONNECTED, device.getConnectionState());
+        return device;
+    }
+
+    private void pollEsps() throws Exception {
+        Method poll = ESPHomeBluetoothProxyHandler.class.getDeclaredMethod("updateESPHomeDeviceList");
+        poll.setAccessible(true);
+        poll.invoke(proxy);
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<ESPHomeHandler> listedEsps() throws Exception {
+        Field field = ESPHomeBluetoothProxyHandler.class.getDeclaredField("espHomeHandlers");
+        field.setAccessible(true);
+        return (List<ESPHomeHandler>) field.get(proxy);
     }
 
     private Thing bluetoothThing(String uid, String address) {

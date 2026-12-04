@@ -33,7 +33,7 @@ class ESPHomeHandlerBluetoothProxyTest extends AbstractESPHomeHandlerTest {
 
         handler.onEndOfStream("No more bytes available in connection stream");
 
-        verify(proxy, timeout(2000)).handleESPHomeHandlerDisconnected(handler);
+        verify(proxy, timeout(2000)).handleESPHomeHandlerDisconnected(eq(handler), anyLong());
         assertFalse((boolean) getField("bluetoothProxyStarted"));
     }
 
@@ -41,7 +41,7 @@ class ESPHomeHandlerBluetoothProxyTest extends AbstractESPHomeHandlerTest {
     void advertisementsAreSubscribedAgainAfterReconnect() throws Exception {
         startProxy();
         handler.onEndOfStream("No more bytes available in connection stream");
-        verify(proxy, timeout(2000)).handleESPHomeHandlerDisconnected(handler);
+        verify(proxy, timeout(2000)).handleESPHomeHandlerDisconnected(eq(handler), anyLong());
         clearInvocations(frameHelper);
 
         // the reconnect: a new connection, and the proxy registers the ESP again on its next poll
@@ -50,6 +50,25 @@ class ESPHomeHandlerBluetoothProxyTest extends AbstractESPHomeHandlerTest {
         handler.listenForBLEAdvertisements(proxy);
 
         verify(frameHelper).send(SubscribeBluetoothLEAdvertisementsRequest.getDefaultInstance());
+    }
+
+    @Test
+    void reportsTheGenerationOfTheLostConnection() throws Exception {
+        startProxy();
+        long before = handler.getConnectionGeneration();
+
+        handler.onEndOfStream("No more bytes available in connection stream");
+
+        verify(proxy, timeout(2000)).handleESPHomeHandlerDisconnected(handler, before + 1);
+    }
+
+    @Test
+    void subscribingWhileDisconnectedIsReportedAsFailed() throws Exception {
+        startProxy();
+        handler.onEndOfStream("No more bytes available in connection stream");
+
+        assertFalse(handler.listenForBLEAdvertisements(proxy));
+        assertFalse(handler.isBluetoothProxyStarted());
     }
 
     @Test

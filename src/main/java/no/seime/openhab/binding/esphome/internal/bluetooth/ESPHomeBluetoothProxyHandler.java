@@ -102,6 +102,8 @@ public class ESPHomeBluetoothProxyHandler extends AbstractBluetoothBridgeHandler
      */
     private final Map<Long, ESPHomeBluetoothDevice> connectedDevices = new ConcurrentHashMap<>();
     private final Map<Long, ESPHomeHandler> deviceToHandler = new ConcurrentHashMap<>();
+    /** The connection generation of the ESPHome handler each device was linked through */
+    private final Map<Long, Long> deviceToGeneration = new ConcurrentHashMap<>();
 
     private final MonitoredCompositeExecutorService executor;
 
@@ -179,7 +181,7 @@ public class ESPHomeBluetoothProxyHandler extends AbstractBluetoothBridgeHandler
             } catch (Exception e) {
                 // Swallow
             }
-            notifyDevicesOfLostHandler(handler);
+            notifyDevicesOfLostHandler(handler, Long.MAX_VALUE);
         });
 
         List<Thing> esphomeThings = thingRegistry.stream()
@@ -191,8 +193,8 @@ public class ESPHomeBluetoothProxyHandler extends AbstractBluetoothBridgeHandler
 
                     ESPHomeHandler handler = (ESPHomeHandler) esphomeThing.getHandler();
                     if (handler != null) {
-                        if (!espHomeHandlers.contains(handler)) {
-                            handler.listenForBLEAdvertisements(this);
+                        // Only a subscribed handler is listed: an unlisted one is tried again on the next poll
+                        if (!espHomeHandlers.contains(handler) && handler.listenForBLEAdvertisements(this)) {
                             espHomeHandlers.add(handler);
                         }
 
@@ -220,21 +222,39 @@ public class ESPHomeBluetoothProxyHandler extends AbstractBluetoothBridgeHandler
      * {@link #updateESPHomeDeviceList()} would notice that it was offline. The handler is therefore removed from the
      * list right away, so the next poll after it is ONLINE again subscribes to advertisements anew, and BLE devices
      * connected through it are released so their things can reconnect.
+     * <p>
+     * This runs after the disconnect, possibly after the ESP has reconnected and been subscribed again. Only what
+     * belongs to the lost connection is cleaned up: the handler stays listed if it is subscribed again, and BLE devices
+     * linked through a newer connection keep their link.
+     *
+     * @param lostGeneration the handler's connection generation after the disconnect
      */
-    public void handleESPHomeHandlerDisconnected(ESPHomeHandler handler) {
+    public void handleESPHomeHandlerDisconnected(ESPHomeHandler handler, long lostGeneration) {
         synchronized (this) {
-            espHomeHandlers.remove(handler);
+            // Subscribing only happens in updateESPHomeDeviceList, under the same lock
+            if (!handler.isBluetoothProxyStarted()) {
+                espHomeHandlers.remove(handler);
+            }
         }
-        notifyDevicesOfLostHandler(handler);
+        notifyDevicesOfLostHandler(handler, lostGeneration);
     }
 
-    private void notifyDevicesOfLostHandler(ESPHomeHandler handler) {
-        connectionSlots.remove(handler.getThing().getUID());
-        List<Long> lostAddresses = deviceToHandler.entrySet().stream().filter(entry -> entry.getValue() == handler)
+    /**
+     * Releases the BLE devices linked through the handler up to the given connection generation.
+     */
+    private void notifyDevicesOfLostHandler(ESPHomeHandler handler, long upToGeneration) {
+        if (handler.getConnectionGeneration() <= upToGeneration) {
+            // No newer connection has reported its slots
+            connectionSlots.remove(handler.getThing().getUID());
+        }
+        List<Long> lostAddresses = deviceToHandler.entrySet().stream()
+                .filter(entry -> entry.getValue() == handler
+                        && deviceToGeneration.getOrDefault(entry.getKey(), Long.MIN_VALUE) <= upToGeneration)
                 .map(Map.Entry::getKey).toList();
         for (Long address : lostAddresses) {
             ESPHomeBluetoothDevice device = connectedDevices.remove(address);
             deviceToHandler.remove(address);
+            deviceToGeneration.remove(address);
             if (device != null) {
                 device.handleESPHomeHandlerLost();
             }
@@ -512,12 +532,14 @@ public class ESPHomeBluetoothProxyHandler extends AbstractBluetoothBridgeHandler
         long address = device.getAddressAsLong();
         connectedDevices.put(address, device);
         deviceToHandler.put(address, lockToHandler);
+        deviceToGeneration.put(address, lockToHandler.getConnectionGeneration());
     }
 
     public void unlinkDevice(ESPHomeBluetoothDevice device) {
         long address = device.getAddressAsLong();
         connectedDevices.remove(address);
         deviceToHandler.remove(address);
+        deviceToGeneration.remove(address);
     }
 
     void setClock(Clock clock) {
