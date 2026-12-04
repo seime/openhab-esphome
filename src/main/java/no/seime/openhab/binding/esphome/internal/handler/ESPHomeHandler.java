@@ -92,7 +92,8 @@ public class ESPHomeHandler extends BaseThingHandler
     private boolean bootstrapFallbackPending;
     // the binding default encryption key when the last connection attempt chose its key
     private @Nullable String defaultEncryptionKeyInUse;
-    private long connectionGeneration;
+    // Written under connectionStateLock, read without it by the Bluetooth proxy
+    private volatile long connectionGeneration;
     private long connectionTimeoutGeneration;
 
     private final ConnectionSelector connectionSelector;
@@ -641,6 +642,18 @@ public class ESPHomeHandler extends BaseThingHandler
             connectionState = ConnectionState.UNINITIALIZED;
             resolvedIpAddressForCurrentConnection = null;
 
+            // The advertisement subscription and all BLE connections end with the API connection. Tell the proxy now:
+            // a reconnect within its poll interval would otherwise go unnoticed, leaving BLE devices bound to
+            // connections that no longer exist and the ESP without an advertisement subscription. Asynchronously,
+            // because the proxy notifies Bluetooth thing handlers, which must not run under connectionStateLock.
+            // The generation is passed on so a late cleanup leaves BLE connections made after a reconnect alone.
+            bluetoothProxyStarted = false;
+            ESPHomeBluetoothProxyHandler proxyHandler = espHomeBluetoothProxyHandler;
+            if (proxyHandler != null) {
+                long lostGeneration = connectionGeneration;
+                executorService.execute(() -> proxyHandler.handleESPHomeHandlerDisconnected(this, lostGeneration));
+            }
+
             if (!config.deepSleep || (provisioningConnection && hasEffectiveKey())) {
                 setUndefToAllChannels();
 
@@ -1149,7 +1162,11 @@ public class ESPHomeHandler extends BaseThingHandler
         return disposed;
     }
 
-    public void listenForBLEAdvertisements(ESPHomeBluetoothProxyHandler espHomeBluetoothProxyHandler) {
+    /**
+     * @return true if advertisements are subscribed on the current connection, false if they could not be, e.g.
+     *         because the device is not connected
+     */
+    public boolean listenForBLEAdvertisements(ESPHomeBluetoothProxyHandler espHomeBluetoothProxyHandler) {
         synchronized (connectionStateLock) {
             this.espHomeBluetoothProxyHandler = espHomeBluetoothProxyHandler;
             if (config.enableBluetoothProxy && !bluetoothProxyStarted && connectionState == ConnectionState.CONNECTED
@@ -1165,7 +1182,24 @@ public class ESPHomeHandler extends BaseThingHandler
                     subscribeBluetoothConnectionsFree();
                 }
             }
+            return bluetoothProxyStarted;
         }
+    }
+
+    /**
+     * @return true if advertisements are subscribed on the current connection
+     */
+    public boolean isBluetoothProxyStarted() {
+        synchronized (connectionStateLock) {
+            return bluetoothProxyStarted;
+        }
+    }
+
+    /**
+     * @return a number that changes on every connect and disconnect, identifying the current API connection
+     */
+    public long getConnectionGeneration() {
+        return connectionGeneration;
     }
 
     /**
