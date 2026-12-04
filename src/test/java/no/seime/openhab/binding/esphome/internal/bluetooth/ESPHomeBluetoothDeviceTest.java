@@ -159,11 +159,37 @@ public class ESPHomeBluetoothDeviceTest {
     @Test
     void allowsReconnectAfterEspWentOffline() {
         connectVia(espA);
-        device.handleESPHomeHandlerLost();
+        device.handleESPHomeHandlerLost(espA, 0);
         assertEquals(ConnectionState.DISCONNECTED, device.getConnectionState());
 
         candidates(espB);
         assertTrue(device.connect());
+    }
+
+    @Test
+    void lostEspOnlyReleasesALinkThroughIt() {
+        connectVia(espA);
+
+        device.handleESPHomeHandlerLost(espB, Long.MAX_VALUE);
+
+        assertNotEquals(ConnectionState.DISCONNECTED, device.getConnectionState());
+        verify(proxyHandler, never()).unlinkDevice(device);
+    }
+
+    @Test
+    void lostConnectionDoesNotReleaseALinkMadeOnANewerConnection() {
+        // the device was linked anew after espA reconnected, after the proxy picked it for release
+        when(proxyHandler.linkDevice(device, espA)).thenReturn(3L);
+        connectVia(espA);
+
+        device.handleESPHomeHandlerLost(espA, 2);
+
+        assertNotEquals(ConnectionState.DISCONNECTED, device.getConnectionState());
+        verify(proxyHandler, never()).unlinkDevice(device);
+
+        device.handleESPHomeHandlerLost(espA, 3);
+        assertEquals(ConnectionState.DISCONNECTED, device.getConnectionState());
+        verify(proxyHandler).unlinkDevice(device);
     }
 
     private void fireLastTimeout() {

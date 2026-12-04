@@ -101,9 +101,14 @@ public class ESPHomeBluetoothProxyHandler extends AbstractBluetoothBridgeHandler
      * O(1) routing of incoming GATT responses.
      */
     private final Map<Long, ESPHomeBluetoothDevice> connectedDevices = new ConcurrentHashMap<>();
-    private final Map<Long, ESPHomeHandler> deviceToHandler = new ConcurrentHashMap<>();
-    /** The connection generation of the ESPHome handler each device was linked through */
-    private final Map<Long, Long> deviceToGeneration = new ConcurrentHashMap<>();
+    private final Map<Long, DeviceLink> deviceLinks = new ConcurrentHashMap<>();
+
+    /**
+     * The ESPHome handler a BLE device is linked through, and the handler's connection generation at that time.
+     * Stored as one value, so a reader never sees a handler without its generation.
+     */
+    private record DeviceLink(ESPHomeHandler handler, long generation) {
+    }
 
     private final MonitoredCompositeExecutorService executor;
 
@@ -247,16 +252,15 @@ public class ESPHomeBluetoothProxyHandler extends AbstractBluetoothBridgeHandler
             // No newer connection has reported its slots
             connectionSlots.remove(handler.getThing().getUID());
         }
-        List<Long> lostAddresses = deviceToHandler.entrySet().stream()
-                .filter(entry -> entry.getValue() == handler
-                        && deviceToGeneration.getOrDefault(entry.getKey(), Long.MIN_VALUE) <= upToGeneration)
+        List<Long> lostAddresses = deviceLinks.entrySet().stream().filter(
+                entry -> entry.getValue().handler() == handler && entry.getValue().generation() <= upToGeneration)
                 .map(Map.Entry::getKey).toList();
         for (Long address : lostAddresses) {
-            ESPHomeBluetoothDevice device = connectedDevices.remove(address);
-            deviceToHandler.remove(address);
-            deviceToGeneration.remove(address);
+            ESPHomeBluetoothDevice device = connectedDevices.get(address);
             if (device != null) {
-                device.handleESPHomeHandlerLost();
+                // The device checks under its own lock that it is still linked through this connection, as it may
+                // have been released and linked anew since the snapshot above, and unlinks itself
+                device.handleESPHomeHandlerLost(handler, upToGeneration);
             }
         }
     }
@@ -528,18 +532,21 @@ public class ESPHomeBluetoothProxyHandler extends AbstractBluetoothBridgeHandler
         return executor;
     }
 
-    public void linkDevice(ESPHomeBluetoothDevice device, ESPHomeHandler lockToHandler) {
+    /**
+     * @return the handler's connection generation the device is linked through
+     */
+    public long linkDevice(ESPHomeBluetoothDevice device, ESPHomeHandler lockToHandler) {
         long address = device.getAddressAsLong();
+        long generation = lockToHandler.getConnectionGeneration();
         connectedDevices.put(address, device);
-        deviceToHandler.put(address, lockToHandler);
-        deviceToGeneration.put(address, lockToHandler.getConnectionGeneration());
+        deviceLinks.put(address, new DeviceLink(lockToHandler, generation));
+        return generation;
     }
 
     public void unlinkDevice(ESPHomeBluetoothDevice device) {
         long address = device.getAddressAsLong();
-        connectedDevices.remove(address);
-        deviceToHandler.remove(address);
-        deviceToGeneration.remove(address);
+        connectedDevices.remove(address, device);
+        deviceLinks.remove(address);
     }
 
     void setClock(Clock clock) {
@@ -609,7 +616,8 @@ public class ESPHomeBluetoothProxyHandler extends AbstractBluetoothBridgeHandler
             BaseBluetoothDevice device = connected != null ? connected
                     : sightingsByAddress.containsKey(address) ? getDevice(new BluetoothAddress(address)) : null;
             Thing thing = thingsByAddress.get(address);
-            ESPHomeHandler via = deviceToHandler.get(longAddress);
+            DeviceLink link = deviceLinks.get(longAddress);
+            ESPHomeHandler via = link == null ? null : link.handler();
             Integer manufacturerId = device == null ? null : device.getManufacturerId();
             String manufacturer = BluetoothCompanyIdentifiers.get(manufacturerId);
             String name = device == null ? null : device.getName();

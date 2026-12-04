@@ -44,6 +44,8 @@ public class ESPHomeBluetoothDevice extends BaseBluetoothDevice {
 
     @Nullable
     private ESPHomeHandler lockToHandler;
+    // The connection generation of lockToHandler when the device was linked through it
+    private long linkGeneration;
 
     private final ESPHomeBluetoothProxyHandler proxyHandler;
 
@@ -176,17 +178,24 @@ public class ESPHomeBluetoothDevice extends BaseBluetoothDevice {
      */
     private void releaseConnection(Throwable cause) {
         synchronized (connectMonitor) {
-            boolean connecting = connectPending || connectionState == ConnectionState.CONNECTING;
-            recordEvent(lockToHandler, connecting ? EventType.GAVE_UP : EventType.DISCONNECTED, cause.getMessage());
-            if (connecting) {
-                connectFailed = true;
-            }
-            connectPending = false;
-            cancelSlotWait();
-            connectionState = ConnectionState.DISCONNECTED;
-            connectMonitor.notifyAll();
+            releaseLink(cause);
         }
-        failAllPending(cause);
+        notifyReleased(cause);
+    }
+
+    /**
+     * The part of {@link #releaseConnection} that changes the binding. Call with {@code connectMonitor} held, and
+     * call {@link #notifyReleased} afterwards without it.
+     */
+    private void releaseLink(Throwable cause) {
+        boolean connecting = connectPending || connectionState == ConnectionState.CONNECTING;
+        recordEvent(lockToHandler, connecting ? EventType.GAVE_UP : EventType.DISCONNECTED, cause.getMessage());
+        if (connecting) {
+            connectFailed = true;
+        }
+        connectPending = false;
+        cancelSlotWait();
+        connectionState = ConnectionState.DISCONNECTED;
         // Keep supportedServices populated across reconnects — the peripheral's GATT structure is
         // stable and BaseBluetoothDevice.servicesDiscovered is a private flag we cannot reset, so
         // clearing services here would make the child handler unable to look up characteristics on
@@ -195,6 +204,11 @@ public class ESPHomeBluetoothDevice extends BaseBluetoothDevice {
         notifyingHandles.clear();
         proxyHandler.unlinkDevice(this);
         lockToHandler = null;
+        connectMonitor.notifyAll();
+    }
+
+    private void notifyReleased(Throwable cause) {
+        failAllPending(cause);
         notifyListeners(BluetoothEventType.CONNECTION_STATE,
                 new BluetoothConnectionStatusNotification(ConnectionState.DISCONNECTED));
     }
@@ -332,13 +346,19 @@ public class ESPHomeBluetoothDevice extends BaseBluetoothDevice {
      * Called by the proxy handler when the ESP device this BLE device is currently bound to becomes
      * unavailable. Fail pending futures and notify listeners so the OpenHAB device handler can react.
      */
-    public void handleESPHomeHandlerLost() {
-        if (lockToHandler == null) {
-            return;
+    public void handleESPHomeHandlerLost(ESPHomeHandler handler, long upToGeneration) {
+        BluetoothException cause = new BluetoothException("ESPHome proxy device went offline");
+        synchronized (connectMonitor) {
+            // Only release the link the caller saw: the device may have been linked anew since, even through the
+            // same handler after it reconnected
+            if (lockToHandler != handler || linkGeneration > upToGeneration) {
+                return;
+            }
+            logger.info("[{}] ESPHome proxy handler went offline while device was connected", address);
+            cancelStateTimeout();
+            releaseLink(cause);
         }
-        logger.info("[{}] ESPHome proxy handler went offline while device was connected", address);
-        cancelStateTimeout();
-        releaseConnection(new BluetoothException("ESPHome proxy device went offline"));
+        notifyReleased(cause);
     }
 
     /**
@@ -448,7 +468,7 @@ public class ESPHomeBluetoothDevice extends BaseBluetoothDevice {
                 ESPHomeHandler esp = withSlot.get().handler();
                 connectAttempts++;
                 lockToHandler = esp;
-                proxyHandler.linkDevice(this, esp);
+                linkGeneration = proxyHandler.linkDevice(this, esp);
                 proxyHandler.reserveConnectionSlot(esp);
                 logger.info("Bluetooth thing {} connecting to {} via ESPHome device {}{}", describeThings(), address,
                         esp.getThing().getUID(), connectAttempts > 1 ? " (attempt " + connectAttempts + ")" : "");
