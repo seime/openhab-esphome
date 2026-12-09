@@ -138,6 +138,15 @@ public class ESPHomeHandler extends BaseThingHandler
     static final int BLUETOOTH_PROXY_FEATURE_ACTIVE_CONNECTIONS = 1 << 1;
     /** Bluetooth proxy feature flags from the device info; 0 until it is received. */
     private volatile int bluetoothProxyFeatureFlags;
+    /**
+     * True when the device info of the current connection says the firmware includes the Bluetooth proxy.
+     * Advertisements
+     * are only subscribed when it is.
+     */
+    private boolean bluetoothProxySupported = false;
+    /** Whether the firmware supported the Bluetooth proxy when that was last logged; null if not logged yet. */
+    @Nullable
+    private Boolean loggedBluetoothProxySupport;
     // default is not used initialized in initialize()
     private ExponentialBackoff exponentialBackoff = new ExponentialBackoff(10, 500);
     @Nullable
@@ -196,6 +205,7 @@ public class ESPHomeHandler extends BaseThingHandler
 
         logger.debug("[{}] Initializing ESPHome handler", thing.getUID());
         config = getConfigAs(ESPHomeConfiguration.class);
+        loggedBluetoothProxySupport = null;
 
         // Use configured logprefix instead of default thingId
         logPrefix = thing.getUID().getId();
@@ -648,6 +658,7 @@ public class ESPHomeHandler extends BaseThingHandler
             // because the proxy notifies Bluetooth thing handlers, which must not run under connectionStateLock.
             // The generation is passed on so a late cleanup leaves BLE connections made after a reconnect alone.
             bluetoothProxyStarted = false;
+            bluetoothProxySupported = false;
             ESPHomeBluetoothProxyHandler proxyHandler = espHomeBluetoothProxyHandler;
             if (proxyHandler != null) {
                 long lostGeneration = connectionGeneration;
@@ -817,11 +828,11 @@ public class ESPHomeHandler extends BaseThingHandler
         audioManager.setVoiceAssistantFeatureFlags(rsp.getVoiceAssistantFeatureFlags());
 
         bluetoothProxyFeatureFlags = rsp.getBluetoothProxyFeatureFlags();
+        boolean proxySupported = bluetoothProxyFeatureFlags != 0 || rsp.getLegacyBluetoothProxyVersion() != 0;
+        logBluetoothProxySupport(proxySupported);
         synchronized (connectionStateLock) {
-            if (bluetoothProxyStarted) {
-                // The proxy was started before the device info arrived
-                subscribeBluetoothConnectionsFree();
-            }
+            // The Bluetooth proxy bridge subscribes to advertisements on its next poll
+            bluetoothProxySupported = proxySupported;
         }
 
         serialPortProvider.register(this, rsp.getSerialProxiesList());
@@ -1169,8 +1180,8 @@ public class ESPHomeHandler extends BaseThingHandler
     public boolean listenForBLEAdvertisements(ESPHomeBluetoothProxyHandler espHomeBluetoothProxyHandler) {
         synchronized (connectionStateLock) {
             this.espHomeBluetoothProxyHandler = espHomeBluetoothProxyHandler;
-            if (config.enableBluetoothProxy && !bluetoothProxyStarted && connectionState == ConnectionState.CONNECTED
-                    && !provisioningConnection) {
+            if (config.enableBluetoothProxy && bluetoothProxySupported && !bluetoothProxyStarted
+                    && connectionState == ConnectionState.CONNECTED && !provisioningConnection) {
                 try {
                     logger.info("[{}] Starting BLE proxy", logPrefix);
                     frameHelper.send(SubscribeBluetoothLEAdvertisementsRequest.getDefaultInstance());
@@ -1183,6 +1194,27 @@ public class ESPHomeHandler extends BaseThingHandler
                 }
             }
             return bluetoothProxyStarted;
+        }
+    }
+
+    /**
+     * Logs when the Thing configuration and the firmware disagree about the Bluetooth proxy: a warning if the proxy is
+     * enabled but the firmware lacks it, an info message if the firmware has it but it is not enabled. Logged when
+     * the firmware's support changes, not on every reconnect.
+     */
+    private void logBluetoothProxySupport(boolean supported) {
+        if (Boolean.valueOf(supported).equals(loggedBluetoothProxySupport)) {
+            return;
+        }
+        loggedBluetoothProxySupport = supported;
+        if (config.enableBluetoothProxy && !supported) {
+            logger.warn(
+                    "[{}] Thing is configured with 'enableBluetoothProxy', but the ESPHome device firmware does not include 'bluetooth_proxy'. The device will not be used as a Bluetooth proxy",
+                    logPrefix);
+        } else if (!config.enableBluetoothProxy && supported) {
+            logger.info(
+                    "[{}] ESPHome device firmware includes 'bluetooth_proxy', but the Thing is not configured to use it. Set 'enableBluetoothProxy' to true to use the device as a Bluetooth proxy",
+                    logPrefix);
         }
     }
 

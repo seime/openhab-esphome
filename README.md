@@ -303,6 +303,9 @@ bluetooth_proxy:
    Device Builder discovery automatically enables this setting for discovered devices
    whose resolved ESPHome configuration contains the `bluetooth_proxy` component.
    For devices already added to openHAB, enable the setting manually.
+   A device is only used as a proxy if its firmware reports Bluetooth proxy support. When it connects, the binding
+   logs a warning if the setting is enabled but the firmware lacks `bluetooth_proxy`, and an info message if the
+   firmware has `bluetooth_proxy` but the setting is not enabled.
 
 ```yaml
 esphome:device:garage-opener  "Garage ESP32" [ ... enableBluetoothProxy=true ]

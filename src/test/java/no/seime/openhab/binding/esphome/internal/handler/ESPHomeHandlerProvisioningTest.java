@@ -243,6 +243,7 @@ class ESPHomeHandlerProvisioningTest extends AbstractESPHomeHandlerTest {
         ESPHomeConfiguration configuration = new ESPHomeConfiguration();
         configuration.enableBluetoothProxy = true;
         setField("config", configuration);
+        setField("bluetoothProxySupported", true);
         EventSubscription subscription = mock(EventSubscription.class);
         when(subscription.getEntityId()).thenReturn("item.test");
         when(subscription.getAttribute()).thenReturn("");
@@ -268,6 +269,7 @@ class ESPHomeHandlerProvisioningTest extends AbstractESPHomeHandlerTest {
         configuration.enableBluetoothProxy = true;
         setField("config", configuration);
         setField("bluetoothProxyFeatureFlags", 0b111);
+        setField("bluetoothProxySupported", true);
 
         handler.listenForBLEAdvertisements(mock(ESPHomeBluetoothProxyHandler.class));
 
@@ -282,6 +284,7 @@ class ESPHomeHandlerProvisioningTest extends AbstractESPHomeHandlerTest {
         configuration.enableBluetoothProxy = true;
         setField("config", configuration);
         setField("bluetoothProxyFeatureFlags", 0b1);
+        setField("bluetoothProxySupported", true);
 
         handler.listenForBLEAdvertisements(mock(ESPHomeBluetoothProxyHandler.class));
 
