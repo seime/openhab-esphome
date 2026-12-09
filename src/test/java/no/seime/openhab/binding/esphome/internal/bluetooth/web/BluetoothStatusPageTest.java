@@ -79,7 +79,7 @@ public class BluetoothStatusPageTest {
         when(proxy.getStatusSnapshot())
                 .thenReturn(new ProxyStatusSnapshot("bluetooth:esphome:proxy", "Proxy", "ONLINE", 1L,
                         java.util.List.of(new ProxyStatusSnapshot.EspStatus("esphome:device:a", "A <b>", "ONLINE", true,
-                                2, 3, 5L, java.util.List.of("E4:85:01:04:25:9B"), 7)),
+                                2, 3, 5L, java.util.List.of("E4:85:01:04:25:9B"), 7, "running", "active", "passive")),
                         java.util.List.of(), java.util.List.of(), java.util.List.of()));
         when(thingRegistry.stream()).thenAnswer(invocation -> Stream.of(proxyThing));
 
@@ -92,5 +92,7 @@ public class BluetoothStatusPageTest {
         assertEquals("A <b>", esp.get("label").getAsString(), "text is passed as is; the page escapes it");
         assertEquals(2, esp.get("freeSlots").getAsInt());
         assertEquals("E4:85:01:04:25:9B", esp.getAsJsonArray("allocated").get(0).getAsString());
+        assertEquals("running", esp.get("scannerState").getAsString());
+        assertEquals("active", esp.get("scannerMode").getAsString());
     }
 }

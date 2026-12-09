@@ -136,6 +136,8 @@ public class ESPHomeHandler extends BaseThingHandler
 
     /** ESPHome {@code BluetoothProxyFeature::FEATURE_ACTIVE_CONNECTIONS} (bluetooth_proxy.h). */
     static final int BLUETOOTH_PROXY_FEATURE_ACTIVE_CONNECTIONS = 1 << 1;
+    /** ESPHome {@code BluetoothProxyFeature::FEATURE_STATE_AND_MODE} (bluetooth_proxy.h). */
+    static final int BLUETOOTH_PROXY_FEATURE_STATE_AND_MODE = 1 << 6;
     /** Bluetooth proxy feature flags from the device info; 0 until it is received. */
     private volatile int bluetoothProxyFeatureFlags;
     /**
@@ -829,6 +831,8 @@ public class ESPHomeHandler extends BaseThingHandler
 
         bluetoothProxyFeatureFlags = rsp.getBluetoothProxyFeatureFlags();
         boolean proxySupported = bluetoothProxyFeatureFlags != 0 || rsp.getLegacyBluetoothProxyVersion() != 0;
+        logger.debug("[{}] Bluetooth proxy feature flags: {}", logPrefix,
+                Integer.toBinaryString(bluetoothProxyFeatureFlags));
         logBluetoothProxySupport(proxySupported);
         synchronized (connectionStateLock) {
             // The Bluetooth proxy bridge subscribes to advertisements on its next poll
@@ -1216,6 +1220,13 @@ public class ESPHomeHandler extends BaseThingHandler
                     "[{}] ESPHome device firmware includes 'bluetooth_proxy', but the Thing is not configured to use it. Set 'enableBluetoothProxy' to true to use the device as a Bluetooth proxy",
                     logPrefix);
         }
+    }
+
+    /**
+     * @return true if the firmware reports its Bluetooth scanner state and lets the scanner mode be set
+     */
+    public boolean supportsBluetoothScannerMode() {
+        return (bluetoothProxyFeatureFlags & BLUETOOTH_PROXY_FEATURE_STATE_AND_MODE) != 0;
     }
 
     /**

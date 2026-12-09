@@ -339,6 +339,16 @@ has registered within 60 seconds.
 > **NOTE:** Set backgroundDiscovery to true if you want to automatically add discovered devices to the inbox. If not use
 > manual scanning from the inbox.
 
+### Active scanning during discovery
+
+ESPHome proxies scan passively or actively, as set by `scan_parameters: active` of `esp32_ble_tracker`. When openHAB
+scans for new Bluetooth devices, e.g. with *Scan* in the inbox, the binding switches proxies that scan passively to
+active scanning, so devices also send their scan response, which often holds their name and more service data. When
+the scan ends, the proxies are returned to their configured mode. This needs firmware that reports its scanner state
+and lets its mode be set; current ESPHome on ESP32 does.
+
+The status page shows each proxy's scanner state and mode. A failed scanner is shown in red and logged as a warning.
+
 ### Bluetooth status page
 
 The binding serves a status page of the Bluetooth proxies at `http://<openhab-host>:8080/esphome/bluetooth/`,

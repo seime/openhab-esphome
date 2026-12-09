@@ -227,10 +227,24 @@
     return `<span class="bar"><span style="width:${pct}%;background:${color}"></span></span>${e.freeSlots}/${e.slotLimit} free`;
   }
 
+  function scannerText(e) {
+    if (!e.scannerState) return 'not reported';
+    const mode = e.scannerMode && e.scannerMode !== e.scannerConfiguredMode && e.scannerConfiguredMode
+      ? `${e.scannerMode} (configured ${e.scannerConfiguredMode})` : e.scannerMode;
+    return `${e.scannerState}, ${mode}`;
+  }
+
+  function scannerCell(e) {
+    if (!e.scannerState) return '<span class="muted">not reported</span>';
+    const color = e.scannerState === 'running' ? 'var(--good)' : (e.scannerState === 'failed' ? 'var(--bad)' : 'var(--warn)');
+    return `<span class="dot" style="background:${color}"></span>${esc(scannerText(e))}`;
+  }
+
   function renderProxies() {
     table($('proxiesTable'), 'proxies', [
       { key: 'label', title: 'ESP', value: e => e.label, html: e => `<b>${esc(e.label)}</b><div class="muted mono">${esc(e.uid)}</div>` },
       { key: 'status', title: 'Status', value: e => e.status, html: e => `<span class="dot" style="background:${statusColor(e.status)}"></span>${esc(e.status)}${e.proxyActive ? '' : ' <span class="muted">(proxy inactive)</span>'}` },
+      { key: 'scanner', title: 'Scanner', value: e => e.scannerState + ' ' + e.scannerMode, html: scannerCell },
       { key: 'free', title: 'Connection slots', sort: e => e.freeSlots, html: slotBar },
       { key: 'allocated', title: 'Holding a slot', sort: e => e.allocated.length, html: e => e.allocated.map(a => `<span class="chip">${esc(deviceByAddress(a) ? deviceName(deviceByAddress(a)) : a)}</span>`).join('') || '<span class="muted">—</span>' },
       { key: 'heard', title: 'Devices heard', sort: e => e.devicesHeard, html: e => String(e.devicesHeard) },
@@ -445,7 +459,7 @@
       } else if (n.kind === 'esp') {
         const e = n.esp, r = 15;
         const circle = document.createElementNS(SVG_NS, 'circle');
-        circle.setAttribute('r', r); circle.setAttribute('fill', e.status === 'ONLINE' ? 'var(--node-esp)' : 'var(--bad)');
+        circle.setAttribute('r', r); circle.setAttribute('fill', e.status === 'ONLINE' && e.scannerState !== 'failed' ? 'var(--node-esp)' : 'var(--bad)');
         g.appendChild(circle);
         if (e.slotLimit > 0 && e.freeSlots >= 0) {
           // one arc segment per slot, coloured when in use
@@ -466,7 +480,7 @@
         slots.setAttribute('class', 'slots'); slots.setAttribute('text-anchor', 'middle'); slots.setAttribute('y', 4); slots.setAttribute('style', 'fill:#fff');
         slots.textContent = e.freeSlots >= 0 && e.slotLimit ? `${e.freeSlots}/${e.slotLimit}` : '?';
         g.append(label, slots);
-        title.textContent = `${e.label} (${e.status})\n${e.freeSlots >= 0 ? e.freeSlots + ' of ' + e.slotLimit + ' slots free' : 'slots unknown'}\n${e.devicesHeard} devices heard`;
+        title.textContent = `${e.label} (${e.status})\n${e.freeSlots >= 0 ? e.freeSlots + ' of ' + e.slotLimit + ' slots free' : 'slots unknown'}\nScanner: ${scannerText(e)}\n${e.devicesHeard} devices heard`;
       } else {
         const d = n.device;
         const circle = document.createElementNS(SVG_NS, 'circle');

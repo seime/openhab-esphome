@@ -36,9 +36,13 @@ public record ProxyStatusSnapshot(String proxyUid, String proxyLabel, String pro
      * @param slotsUpdated when the slot counts were last reported or changed, 0 if never
      * @param allocated addresses holding a connection slot on this ESP
      * @param devicesHeard number of devices this ESP heard recently
+     * @param scannerState Bluetooth scanner state, e.g. "running" or "failed"; empty if not reported
+     * @param scannerMode mode the scanner uses now, "active" or "passive"; empty if not reported
+     * @param scannerConfiguredMode mode set in the ESP's configuration; empty if not reported
      */
     public record EspStatus(String uid, String label, String status, boolean proxyActive, int freeSlots, int slotLimit,
-            long slotsUpdated, List<String> allocated, int devicesHeard) {
+            long slotsUpdated, List<String> allocated, int devicesHeard, String scannerState, String scannerMode,
+            String scannerConfiguredMode) {
     }
 
     /**
