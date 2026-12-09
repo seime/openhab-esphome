@@ -9,9 +9,20 @@
 		<label>ESPHome Bluetooth proxy</label>
 		<description><![CDATA[ESPHome Bluetooth Proxy for beacons. Uses any registered ESPHome device with bluetooth proxy enabled.<br/>
 <a class="external" href="/esphome/bluetooth/" target="_blank">Open the Bluetooth status page</a> (proxies, connection slots, devices in range and recent connections).]]></description>
+		<channels>
+			<channel id="proxyCount" typeId="esphome-proxy-count"/>
+		</channels>
 		<config-description>
 		</config-description>
 	</bridge-type>
+
+	<channel-type id="esphome-proxy-count">
+		<item-type>Number</item-type>
+		<label>Bluetooth Proxies</label>
+		<description>Number of online ESPHome devices with Bluetooth proxy enabled that this bridge uses</description>
+		<category>Network</category>
+		<state readOnly="true" pattern="%d"/>
+	</channel-type>
 
 
 </thing:thing-descriptions>
