@@ -13,8 +13,12 @@ import org.openhab.binding.bluetooth.AbstractBluetoothBridgeHandler;
 import org.openhab.binding.bluetooth.BaseBluetoothDevice;
 import org.openhab.binding.bluetooth.BluetoothAddress;
 import org.openhab.binding.bluetooth.BluetoothCompanyIdentifiers;
+import org.openhab.core.library.types.DecimalType;
 import org.openhab.core.thing.*;
+import org.openhab.core.thing.binding.builder.ChannelBuilder;
+import org.openhab.core.thing.type.ChannelTypeUID;
 import org.openhab.core.types.Command;
+import org.openhab.core.types.RefreshType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -51,6 +55,11 @@ public class ESPHomeBluetoothProxyHandler extends AbstractBluetoothBridgeHandler
 
     /** Thing property with the path of the Bluetooth status page. */
     public static final String PROPERTY_STATUS_PAGE = "statusPage";
+
+    /** Channel with the number of ESPHome devices in use as Bluetooth proxies. */
+    public static final String CHANNEL_PROXY_COUNT = "proxyCount";
+    private static final ChannelTypeUID CHANNEL_TYPE_PROXY_COUNT = new ChannelTypeUID("bluetooth",
+            "esphome-proxy-count");
 
     private final ThingRegistry thingRegistry;
 
@@ -95,6 +104,15 @@ public class ESPHomeBluetoothProxyHandler extends AbstractBluetoothBridgeHandler
 
     private final BluetoothConnectionHistory connectionHistory;
     private Clock clock = Clock.systemUTC();
+
+    /** How long the bridge stays UNKNOWN after initialization while no ESPHome device has registered. */
+    static final Duration STARTUP_GRACE = Duration.ofSeconds(60);
+
+    /**
+     * Until this time the bridge stays UNKNOWN while no ESPHome device has registered. Null once an ESPHome device
+     * has registered or the grace period is over.
+     */
+    private @Nullable Instant startupDeadline;
 
     /**
      * Devices currently locked to a specific ESPHome proxy handler. Keyed by BLE address (as long) for
@@ -154,6 +172,8 @@ public class ESPHomeBluetoothProxyHandler extends AbstractBluetoothBridgeHandler
     public void initialize() {
         super.initialize();
         updateProperty(PROPERTY_STATUS_PAGE, BluetoothStatusPage.PATH + "/");
+        addProxyCountChannelIfMissing();
+        startupDeadline = clock.instant().plus(STARTUP_GRACE);
         updateStatus(ThingStatus.UNKNOWN, ThingStatusDetail.NONE, "Looking for BLE enabled ESPHome devices");
 
         registrationFuture = executor.scheduleWithFixedDelay(this::updateESPHomeDeviceList, 0, 5, TimeUnit.SECONDS);
@@ -209,14 +229,18 @@ public class ESPHomeBluetoothProxyHandler extends AbstractBluetoothBridgeHandler
             }
         }
 
-        if (espHomeHandlers.isEmpty()) {
+        Instant deadline = startupDeadline;
+        if (!espHomeHandlers.isEmpty()) {
+            startupDeadline = null;
+            updateStatus(ThingStatus.ONLINE);
+        } else if (deadline != null && clock.instant().isBefore(deadline)) {
+            logger.debug("No ESPHome devices registered yet, staying UNKNOWN until {}", deadline);
+        } else {
+            startupDeadline = null;
             updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.NONE,
                     "Found no ESPHome devices configured for Bluetooth proxy support. Make sure your ESPHome things are online and have the 'enableBluetoothProxy' option set to 'true'");
-
-        } else {
-            updateStatus(ThingStatus.ONLINE, ThingStatusDetail.NONE, String
-                    .format("Found %d ESPHome devices configured for Bluetooth proxy support", espHomeHandlers.size()));
         }
+        updateProxyCount();
         logger.debug("List of {} ESPHome devices: {}", espHomeHandlers.size(),
                 espHomeHandlers.stream().map(e -> e.getThing().getUID()).toList());
     }
@@ -267,6 +291,25 @@ public class ESPHomeBluetoothProxyHandler extends AbstractBluetoothBridgeHandler
 
     @Override
     public void handleCommand(ChannelUID channelUID, Command command) {
+        if (command instanceof RefreshType && CHANNEL_PROXY_COUNT.equals(channelUID.getId())) {
+            updateProxyCount();
+        }
+    }
+
+    private synchronized void updateProxyCount() {
+        updateState(CHANNEL_PROXY_COUNT, new DecimalType(espHomeHandlers.size()));
+    }
+
+    /**
+     * Adds the proxy count channel to bridges created before the channel existed.
+     */
+    private void addProxyCountChannelIfMissing() {
+        ChannelUID channelUID = new ChannelUID(getThing().getUID(), CHANNEL_PROXY_COUNT);
+        if (getThing().getChannel(channelUID) == null) {
+            Channel channel = ChannelBuilder.create(channelUID, "Number").withType(CHANNEL_TYPE_PROXY_COUNT)
+                    .withLabel("Bluetooth Proxies").build();
+            updateThing(editThing().withChannel(channel).build());
+        }
     }
 
     @Override

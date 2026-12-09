@@ -327,6 +327,15 @@ Bridge bluetooth:esphome:proxy "ESPHome BLE Advertisement listener" [backgroundD
 }
 ```
 
+The bridge has one channel:
+
+| Channel      | Type     | Description                                                                 |
+|--------------|----------|-----------------------------------------------------------------------------|
+| `proxyCount` | `Number` | Number of online ESPHome devices with Bluetooth proxy enabled in use by the bridge |
+
+The bridge stays `UNKNOWN` after startup until the first ESPHome device has registered, and goes `OFFLINE` if none
+has registered within 60 seconds.
+
 > **NOTE:** Set backgroundDiscovery to true if you want to automatically add discovered devices to the inbox. If not use
 > manual scanning from the inbox.
 
