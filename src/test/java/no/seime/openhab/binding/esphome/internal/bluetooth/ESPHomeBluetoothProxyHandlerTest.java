@@ -10,6 +10,8 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -24,6 +26,7 @@ import org.openhab.core.thing.ThingStatus;
 import org.openhab.core.thing.ThingStatusInfo;
 import org.openhab.core.thing.ThingUID;
 import org.openhab.core.thing.binding.ThingHandlerCallback;
+import org.openhab.core.thing.binding.builder.BridgeBuilder;
 
 import io.esphome.api.BluetoothConnectionsFreeResponse;
 import io.esphome.api.BluetoothDeviceConnectionResponse;
@@ -333,5 +336,45 @@ public class ESPHomeBluetoothProxyHandlerTest {
         pollEsps();
         assertEquals(List.of(ThingStatus.ONLINE, ThingStatus.OFFLINE), reportedStatuses(callback));
         verify(callback).stateUpdated(any(), eq(new DecimalType(0)));
+    }
+
+    @Test
+    void initializeStartsUnknownWithChannelAndGoesOfflineWhenNoEspRegistersInTime() throws Exception {
+        things.clear();
+        Bridge realBridge = BridgeBuilder
+                .create(BindingConstants.THING_TYPE_BLE_PROXY, new ThingUID("bluetooth:esphome:proxy")).build();
+        MonitoredCompositeExecutorService executor = mock(MonitoredCompositeExecutorService.class);
+        ScheduledFuture<?> registrationFuture = mock(ScheduledFuture.class);
+        doReturn(registrationFuture).when(executor).scheduleWithFixedDelay(any(Runnable.class), anyLong(), anyLong(),
+                any(TimeUnit.class));
+        ThingHandlerCallback callback = mock(ThingHandlerCallback.class);
+        proxy = new ESPHomeBluetoothProxyHandler(realBridge, thingRegistry, executor);
+        proxy.setCallback(callback);
+        Instant start = Instant.parse("2026-12-09T12:00:00Z");
+        proxy.setClock(Clock.fixed(start, ZoneOffset.UTC));
+
+        proxy.initialize();
+        try {
+            assertEquals(List.of(ThingStatus.UNKNOWN), statusesOf(callback));
+            assertNotNull(proxy.getThing().getChannel(ESPHomeBluetoothProxyHandler.CHANNEL_PROXY_COUNT));
+            verify(executor).scheduleWithFixedDelay(any(Runnable.class), eq(0L), eq(5L), eq(TimeUnit.SECONDS));
+
+            proxy.setClock(Clock.fixed(start.plus(ESPHomeBluetoothProxyHandler.STARTUP_GRACE).minusSeconds(1),
+                    ZoneOffset.UTC));
+            pollEsps();
+            assertEquals(List.of(ThingStatus.UNKNOWN), statusesOf(callback));
+
+            proxy.setClock(Clock.fixed(start.plus(ESPHomeBluetoothProxyHandler.STARTUP_GRACE), ZoneOffset.UTC));
+            pollEsps();
+            assertEquals(List.of(ThingStatus.UNKNOWN, ThingStatus.OFFLINE), statusesOf(callback));
+        } finally {
+            proxy.dispose();
+        }
+    }
+
+    private List<ThingStatus> statusesOf(ThingHandlerCallback callback) {
+        ArgumentCaptor<ThingStatusInfo> captor = ArgumentCaptor.forClass(ThingStatusInfo.class);
+        verify(callback, atLeast(0)).statusUpdated(any(), captor.capture());
+        return captor.getAllValues().stream().map(ThingStatusInfo::getStatus).toList();
     }
 }
