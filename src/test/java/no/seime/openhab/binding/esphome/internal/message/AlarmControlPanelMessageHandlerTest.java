@@ -136,6 +136,13 @@ class AlarmControlPanelMessageHandlerTest {
     }
 
     @Test
+    void stateChannelIgnoresCommands() throws Exception {
+        build();
+        panelHandler.handleCommand(channel(CHANNEL_STATE), new StringType("DISARM:1234"), KEY);
+        verify(handler, never()).sendMessage(any());
+    }
+
+    @Test
     void invalidCommandsAreNotSent() throws Exception {
         build();
         panelHandler.handleCommand(channel(CHANNEL_COMMAND), new StringType("OPEN_SESAME:1234"), KEY);

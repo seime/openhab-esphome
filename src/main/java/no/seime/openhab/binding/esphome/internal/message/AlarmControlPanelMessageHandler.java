@@ -29,6 +29,7 @@ import io.esphome.api.AlarmControlPanelState;
 import io.esphome.api.AlarmControlPanelStateCommand;
 import io.esphome.api.AlarmControlPanelStateResponse;
 import io.esphome.api.ListEntitiesAlarmControlPanelResponse;
+import no.seime.openhab.binding.esphome.internal.BindingConstants;
 import no.seime.openhab.binding.esphome.internal.EntityTypes;
 import no.seime.openhab.binding.esphome.internal.comm.ProtocolAPIError;
 import no.seime.openhab.binding.esphome.internal.handler.ESPHomeHandler;
@@ -153,6 +154,12 @@ public class AlarmControlPanelMessageHandler
 
     @Override
     public void handleCommand(Channel channel, Command command, int key) throws ProtocolAPIError {
+        if (!CHANNEL_COMMAND
+                .equals(channel.getConfiguration().get(BindingConstants.CHANNEL_CONFIGURATION_ENTITY_FIELD))) {
+            logger.warn("[{}] Channel {} is read-only, send alarm panel commands to its command channel",
+                    handler.getLogPrefix(), channel.getUID());
+            return;
+        }
         if (!(command instanceof StringType)) {
             logger.warn("[{}] Unsupported command type {} for channel {}, send e.g. ARM_AWAY or DISARM:<code>",
                     handler.getLogPrefix(), command.getClass().getSimpleName(), channel.getUID());
@@ -171,11 +178,11 @@ public class AlarmControlPanelMessageHandler
         try {
             panelCommand = AlarmControlPanelStateCommand.valueOf(COMMAND_PREFIX + name);
         } catch (IllegalArgumentException e) {
-            // never log the text itself, it may contain the code
+            // never log the command text: it may contain the code, or be the code
             logger.warn(
-                    "[{}] Unknown alarm panel command '{}' for channel {}, expected one of DISARM, ARM_AWAY, "
-                            + "ARM_HOME, ARM_NIGHT, ARM_VACATION, ARM_CUSTOM_BYPASS or TRIGGER",
-                    handler.getLogPrefix(), name, channel.getUID());
+                    "[{}] Unknown alarm panel command for channel {}, expected one of DISARM, ARM_AWAY, ARM_HOME, "
+                            + "ARM_NIGHT, ARM_VACATION, ARM_CUSTOM_BYPASS or TRIGGER, optionally followed by :<code>",
+                    handler.getLogPrefix(), channel.getUID());
             return;
         }
 

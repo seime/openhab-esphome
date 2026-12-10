@@ -505,11 +505,22 @@ public class ESPHomeHandler extends BaseThingHandler
         getThing().getChannels().forEach(channel -> updateState(channel.getUID(), UnDefType.UNDEF));
     }
 
+    /**
+     * The command as it may be logged: commands to an alarm control panel can carry its code.
+     */
+    Object loggableCommand(ChannelUID channelUID, Command command) {
+        Channel channel = getThing().getChannel(channelUID);
+        Object entityType = channel == null ? null
+                : channel.getConfiguration().get(BindingConstants.CHANNEL_CONFIGURATION_ENTITY_TYPE);
+        return EntityTypes.ALARM_CONTROL_PANEL.equals(entityType) ? LogRedaction.REDACTED : command;
+    }
+
     @Override
     public void handleCommand(ChannelUID channelUID, Command command) {
         synchronized (connectionStateLock) {
             if (connectionState != ConnectionState.CONNECTED || provisioningConnection) {
-                logger.warn("[{}] Not connected, ignoring command {}", logPrefix, command);
+                logger.warn("[{}] Not connected, ignoring command {} to channel {}", logPrefix,
+                        loggableCommand(channelUID, command), channelUID);
                 return;
             }
 
@@ -556,8 +567,8 @@ public class ESPHomeHandler extends BaseThingHandler
                     }
 
                 } catch (Exception e) {
-                    logger.error("[{}] Error sending command {} to channel {}: {}", logPrefix, command, channelUID,
-                            e.getMessage(), e);
+                    logger.error("[{}] Error sending command {} to channel {}: {}", logPrefix,
+                            loggableCommand(channelUID, command), channelUID, e.getMessage(), e);
                 }
             });
         }
