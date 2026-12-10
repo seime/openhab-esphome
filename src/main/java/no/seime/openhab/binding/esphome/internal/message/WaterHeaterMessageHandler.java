@@ -120,7 +120,9 @@ public class WaterHeaterMessageHandler
         if ((features & SUPPORTS_OPERATION_MODE) != 0 && rsp.getSupportedModesCount() > 0) {
             ChannelType type = addChannelType(rsp.getName() + " Mode", CoreItemFactory.STRING,
                     Set.of("Control", "Mode"), "heating", rsp.getEntityCategory(), rsp.getDisabledByDefault());
-            List<String> modes = rsp.getSupportedModesList().stream().map(WaterHeaterMessageHandler::modeName).toList();
+            List<String> modes = rsp.getSupportedModesList().stream()
+                    .filter(mode -> mode != WaterHeaterMode.UNRECOGNIZED).map(WaterHeaterMessageHandler::modeName)
+                    .toList();
             register(rsp, CHANNEL_MODE, "Mode", CoreItemFactory.STRING, type, optionListStateDescription(modes));
         }
         if ((features & SUPPORTS_AWAY_MODE) != 0) {
@@ -143,7 +145,8 @@ public class WaterHeaterMessageHandler
                 : null;
         boolean hasRange = rsp.getMaxTemperature() > rsp.getMinTemperature();
         register(rsp, field, label, ITEM_TYPE_TEMPERATURE, type,
-                numericStateDescription("%.1f %unit%", step,
+                // min, max and step are in the heater's unit, so the pattern names that unit too
+                numericStateDescription("%.1f " + toUnit(rsp.getTemperatureUnit()).getSymbol(), step,
                         hasRange ? BigDecimal.valueOf(rsp.getMinTemperature()) : null,
                         hasRange ? BigDecimal.valueOf(rsp.getMaxTemperature()) : null));
     }

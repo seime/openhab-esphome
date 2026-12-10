@@ -3,14 +3,17 @@ package no.seime.openhab.binding.esphome.internal.message;
 import static no.seime.openhab.binding.esphome.internal.message.WaterHeaterMessageHandler.*;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.openhab.core.library.types.DecimalType;
 import org.openhab.core.library.types.OnOffType;
 import org.openhab.core.library.types.QuantityType;
@@ -20,6 +23,7 @@ import org.openhab.core.library.unit.SIUnits;
 import org.openhab.core.thing.Channel;
 import org.openhab.core.thing.Thing;
 import org.openhab.core.thing.ThingUID;
+import org.openhab.core.types.StateDescription;
 import org.openhab.core.types.UnDefType;
 
 import io.esphome.api.ListEntitiesWaterHeaterResponse;
@@ -89,6 +93,27 @@ class WaterHeaterMessageHandlerTest {
         assertTrue(hasChannel(CHANNEL_TARGET_TEMPERATURE_LOW));
         assertTrue(hasChannel(CHANNEL_TARGET_TEMPERATURE_HIGH));
         assertFalse(hasChannel(CHANNEL_TARGET_TEMPERATURE));
+    }
+
+    @Test
+    void unknownModeIsSkipped() {
+        whHandler.buildChannels(ListEntitiesWaterHeaterResponse.newBuilder().setKey(KEY).setName("Boiler")
+                .setSupportedFeatures(SUPPORTS_OPERATION_MODE | SUPPORTS_ON_OFF)
+                .addSupportedModes(WaterHeaterMode.WATER_HEATER_MODE_ECO).addSupportedModesValue(42).build());
+        assertTrue(hasChannel(CHANNEL_MODE));
+        assertTrue(hasChannel(CHANNEL_ON));
+        ArgumentCaptor<StateDescription> description = ArgumentCaptor.forClass(StateDescription.class);
+        verify(handler).addDescription(eq(channel(CHANNEL_MODE).getUID()), description.capture());
+        assertEquals(List.of("ECO"), description.getValue().getOptions().stream().map(o -> o.getValue()).toList());
+    }
+
+    @Test
+    void targetPatternUsesDeviceUnit() {
+        build(SUPPORTS_TARGET_TEMPERATURE, TemperatureUnit.TEMPERATURE_UNIT_FAHRENHEIT);
+        ArgumentCaptor<StateDescription> description = ArgumentCaptor.forClass(StateDescription.class);
+        verify(handler).addDescription(eq(channel(CHANNEL_TARGET_TEMPERATURE).getUID()), description.capture());
+        assertEquals("%.1f °F", description.getValue().getPattern());
+        assertEquals(30, Objects.requireNonNull(description.getValue().getMinimum()).intValue());
     }
 
     @Test
