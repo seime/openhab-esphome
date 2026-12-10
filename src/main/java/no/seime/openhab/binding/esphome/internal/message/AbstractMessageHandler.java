@@ -85,6 +85,26 @@ public abstract class AbstractMessageHandler<S extends @Nullable GeneratedMessag
         return channelType;
     }
 
+    /**
+     * Creates a channel type for a {@code TRIGGER} channel. The type id is derived from the same properties as for
+     * state channel types, prefixed so a trigger type never shares an id with a state type.
+     */
+    protected ChannelType addTriggerChannelType(final String entityName, @Nullable String category,
+            EntityCategory entityCategory, boolean disabledByDefault) {
+        String label = createChannelLabel(entityName);
+        boolean advanced = disabledByDefault || entityCategory != EntityCategory.ENTITY_CATEGORY_NONE;
+        List<@Nullable String> properties = Arrays.asList("trigger", label, category, Boolean.toString(advanced));
+        String key = properties.stream().map(value -> value == null ? "-1:" : value.length() + ":" + value)
+                .collect(Collectors.joining());
+        ChannelTypeUID channelTypeUID = new ChannelTypeUID(BindingConstants.BINDING_ID,
+                UUID.nameUUIDFromBytes(key.getBytes(StandardCharsets.UTF_8)).toString());
+        TriggerChannelTypeBuilder builder = ChannelTypeBuilder.trigger(channelTypeUID, label).isAdvanced(advanced);
+        if (category != null) {
+            builder.withCategory(category);
+        }
+        return builder.build();
+    }
+
     protected static StateDescription readOnlyStateDescription() {
         return Objects.requireNonNull(
                 StateDescriptionFragmentBuilder.create().withReadOnly(true).build().toStateDescription());

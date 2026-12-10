@@ -756,6 +756,13 @@ public class ESPHomeHandler extends BaseThingHandler
         on(SubscribeHomeAssistantStateResponse.class, m -> sendStateToDevice(homeAssistantBridge.subscribe(m)));
         on(SerialProxyDataReceived.class, m -> serialPortProvider.handleData(this, m));
         on(SerialProxyGetModemPinsResponse.class, m -> serialPortProvider.handleModemPins(this, m));
+        on(InfraredRFTransmitCompleteResponse.class, m -> {
+            if (m.getSuccess()) {
+                logger.debug("[{}] Infrared transmit for key {} completed", logPrefix, m.getKey());
+            } else {
+                logger.warn("[{}] Infrared transmit for key {} was refused or not sent", logPrefix, m.getKey());
+            }
+        });
         ESPHomeBluetoothProxyHandler.BLUETOOTH_MESSAGE_TYPES.forEach(type -> on(type, this::onBluetoothMessage));
     }
 

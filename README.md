@@ -193,6 +193,58 @@ then
 end
 ```
 
+### Infrared channels
+
+ESPHome `infrared` entities (platform `ir_rf_proxy`) get one channel per role the firmware reports:
+
+| Channel             | Kind      | Description                                                       |
+|---------------------|-----------|-------------------------------------------------------------------|
+| `<name>#transmit`   | `STATE`   | String channel. Send raw timings as a command to transmit them.   |
+| `<name>#receive`    | `TRIGGER` | Fires with the raw timings of each infrared signal received.      |
+
+Timings are signed microseconds: positive is a mark (LED on), negative a space (LED off). The transmit command format
+is `[<carrier Hz>:]<timing>,<timing>,...[x<repeat>]`, for example `38000:9000,-4500,560,-560` or `9000,-4500,560x3`.
+The carrier defaults to 38000 Hz and the repeat count to 1. Invalid commands are logged and not sent.
+
+The receive channel fires the timings comma separated, for example `9000,-4500,560,-560`, so a received code can be
+sent unchanged through a transmit channel. There is no protocol decoding (NEC, Pronto etc.) yet.
+
+ESPHome configuration:
+
+```yaml
+remote_transmitter:
+  id: ir_tx
+  pin: GPIOXX
+  carrier_duty_percent: 50%
+
+remote_receiver:
+  id: ir_rx
+  pin:
+    number: GPIOXX
+    inverted: true
+
+infrared:
+  - platform: ir_rf_proxy
+    name: IR Transmitter
+    remote_transmitter_id: ir_tx
+  - platform: ir_rf_proxy
+    name: IR Receiver
+    receiver_frequency: 38kHz
+    remote_receiver_id: ir_rx
+```
+
+Rules DSL example that repeats every received code through another device's transmitter:
+
+```xtend
+rule "Repeat infrared"
+when
+    Channel "esphome:device:livingroom:ir_receiver#receive" triggered
+then
+    logInfo("ir", "Received " + receivedEvent)
+    IR_Bedroom_Transmit.sendCommand("38000:" + receivedEvent)
+end
+```
+
 ### Voice assistant channel
 
 With `voiceDialog` on, devices that stream their voice assistant's audio to openHAB get a `voiceAssistant` channel
@@ -628,10 +680,7 @@ The following entity types are **not** yet supported (please submit a PR of file
 - `water_heater`
 
 - `light` - not all modes are supported. Please create a PR if you need a specific mode.
-
-Other functions are not yet supported:
-
-- Infrared
+- `radio_frequency` - only `infrared` entities of the IR/RF proxy are supported.
 
 ### Device Builder discovery
 
