@@ -17,6 +17,7 @@ import org.openhab.core.config.core.Configuration;
 import org.openhab.core.library.types.OnOffType;
 import org.openhab.core.library.types.StringType;
 import org.openhab.core.thing.Channel;
+import org.openhab.core.thing.ChannelUID;
 import org.openhab.core.thing.Thing;
 import org.openhab.core.thing.ThingUID;
 import org.openhab.core.thing.binding.builder.ChannelBuilder;
@@ -149,6 +150,21 @@ class AlarmControlPanelMessageHandlerTest {
         channels.clear();
         build();
         assertEquals("9999", channel(CHANNEL_COMMAND).getConfiguration().get(CONFIG_CODE));
+    }
+
+    @Test
+    void codeFromThingsFileChannelIsUsed() {
+        // a .things file declaring `String : alarm#command [ code="1234" ]` gives a channel with an item type and
+        // the code, but no channel type, before the device has been listed
+        thingChannels.add(ChannelBuilder
+                .create(new ChannelUID(new ThingUID("esphome", "device", "test"), "alarm#command"), "String")
+                .withConfiguration(new Configuration(Map.of(CONFIG_CODE, "1234"))).build());
+        panelHandler.buildChannels(ListEntitiesAlarmControlPanelResponse.newBuilder().setKey(KEY).setName("Alarm")
+                .setSupportedFeatures(FEATURE_ARM_AWAY).setRequiresCode(true).build());
+
+        Channel command = channel(CHANNEL_COMMAND);
+        assertEquals("1234", command.getConfiguration().get(CONFIG_CODE));
+        assertNotNull(command.getChannelTypeUID());
     }
 
     @Test

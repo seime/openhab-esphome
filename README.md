@@ -293,6 +293,16 @@ A panel can require a code to disarm, and optionally to arm. The code can be giv
 precedence. With the parameter set, the command buttons in the UI work without typing the code. Without either, the
 command is sent without a code and the panel refuses it if it needs one.
 
+With a `.things` file, set the code by declaring the command channel with its item type and the `code` parameter.
+The binding still creates the channel from the device, and keeps the code you declared:
+
+```
+Thing esphome:device:alarmpanel "Alarm panel" [deviceId="alarmpanel", hostname="alarmpanel.local", encryptionKey="..."] {
+    Channels:
+        String : alarm#command [ code="1234" ]
+}
+```
+
 The `Code` parameter is stored in openHAB's configuration like any other channel parameter. Leave it empty and give the
 code in the command if you don't want it stored. The binding never writes the code to its logs.
 
