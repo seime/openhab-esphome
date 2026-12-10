@@ -4,6 +4,7 @@ import static org.openhab.core.library.CoreItemFactory.DATETIME;
 import static org.openhab.core.library.CoreItemFactory.NUMBER;
 
 import java.math.BigDecimal;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.ZoneId;
@@ -51,6 +52,16 @@ public abstract class AbstractMessageHandler<S extends @Nullable GeneratedMessag
     protected ChannelType addChannelType(final String entityName, final String itemType,
             @Nullable final Set<String> tags, @Nullable String category, EntityCategory entityCategory,
             boolean disabledByDefault) {
+        return addChannelType(entityName, itemType, tags, category, entityCategory, disabledByDefault, null);
+    }
+
+    /**
+     * As {@link #addChannelType(String, String, Set, String, EntityCategory, boolean)}, with a config description for
+     * the channel's own parameters.
+     */
+    protected ChannelType addChannelType(final String entityName, final String itemType,
+            @Nullable final Set<String> tags, @Nullable String category, EntityCategory entityCategory,
+            boolean disabledByDefault, @Nullable URI configDescriptionURI) {
 
         String label = createChannelLabel(entityName);
         boolean advanced = disabledByDefault || entityCategory != EntityCategory.ENTITY_CATEGORY_NONE;
@@ -59,6 +70,10 @@ public abstract class AbstractMessageHandler<S extends @Nullable GeneratedMessag
         if (tags != null) {
             // sort tags because their order is immaterial.
             properties.addAll(new TreeSet<>(tags));
+        }
+        if (configDescriptionURI != null) {
+            // only added when set, so existing channel type ids stay the same
+            properties.add(configDescriptionURI.toString());
         }
         // Length-prefix each value to avoid ambiguous concatenations.
         String key = properties.stream().map(value -> value == null ? "-1:" : value.length() + ":" + value)
@@ -73,6 +88,10 @@ public abstract class AbstractMessageHandler<S extends @Nullable GeneratedMessag
 
         if (category != null) {
             channelTypeBuilder.withCategory(category);
+        }
+
+        if (configDescriptionURI != null) {
+            channelTypeBuilder.withConfigDescriptionURI(configDescriptionURI);
         }
 
         channelTypeBuilder.withAutoUpdatePolicy(AutoUpdatePolicy.VETO);

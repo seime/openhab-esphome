@@ -83,6 +83,8 @@ final class EntityMessageHandlers {
                 SirenStateResponse.class);
         register(EntityTypes.WATER_HEATER, new WaterHeaterMessageHandler(handler),
                 ListEntitiesWaterHeaterResponse.class, WaterHeaterStateResponse.class);
+        register(EntityTypes.ALARM_CONTROL_PANEL, new AlarmControlPanelMessageHandler(handler),
+                ListEntitiesAlarmControlPanelResponse.class, AlarmControlPanelStateResponse.class);
     }
 
     private void register(String entityType,
