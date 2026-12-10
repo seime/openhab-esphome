@@ -1,9 +1,5 @@
 package no.seime.openhab.binding.esphome.internal.message;
 
-import java.util.Collections;
-import java.util.Set;
-
-import org.openhab.core.library.CoreItemFactory;
 import org.openhab.core.thing.Channel;
 import org.openhab.core.thing.binding.builder.ChannelBuilder;
 import org.openhab.core.thing.type.ChannelKind;
@@ -33,17 +29,15 @@ public class EventMessageHandler extends AbstractMessageHandler<ListEntitiesEven
 
     @Override
     public void buildChannels(ListEntitiesEventResponse rsp) {
-        String itemType = CoreItemFactory.STRING;
-        Set<String> tags = Collections.singleton("Status");
         String icon = getChannelIcon(rsp.getIcon(), "text");
 
-        ChannelType channelType = addChannelType(rsp.getName(), itemType, tags, icon, rsp.getEntityCategory(),
+        ChannelType channelType = addTriggerChannelType(rsp.getName(), icon, rsp.getEntityCategory(),
                 rsp.getDisabledByDefault());
 
         Channel channel = ChannelBuilder.create(createChannelUID(rsp.getName(), EntityTypes.EVENT))
                 .withLabel(createChannelLabel(rsp.getName(), rsp.getName())).withKind(ChannelKind.TRIGGER)
-                .withType(channelType.getUID()).withAcceptedItemType(itemType)
-                .withConfiguration(configuration(EntityTypes.EVENT, rsp.getKey(), null)).build();
+                .withType(channelType.getUID()).withConfiguration(configuration(EntityTypes.EVENT, rsp.getKey(), null))
+                .build();
 
         super.registerChannel(channel, channelType);
     }
