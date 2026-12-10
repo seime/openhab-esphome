@@ -44,6 +44,8 @@ public class SirenMessageHandler extends AbstractMessageHandler<ListEntitiesSire
 
     private static final String NUMBER_TIME = CoreItemFactory.NUMBER + ":Time";
 
+    private static final BigDecimal MAX_DURATION_SECONDS = BigDecimal.valueOf(Integer.MAX_VALUE);
+
     private final Logger logger = LoggerFactory.getLogger(SirenMessageHandler.class);
 
     private final Map<Integer, Settings> settings = new ConcurrentHashMap<>();
@@ -116,7 +118,7 @@ public class SirenMessageHandler extends AbstractMessageHandler<ListEntitiesSire
             case CHANNEL_DURATION -> {
                 Integer seconds = toSeconds(command);
                 if (seconds == null) {
-                    unsupported(channel, command, "a duration of 0 seconds or more");
+                    unsupported(channel, command, "a duration from 0 to " + MAX_DURATION_SECONDS + " seconds");
                     return;
                 }
                 current.duration = seconds;
@@ -170,7 +172,7 @@ public class SirenMessageHandler extends AbstractMessageHandler<ListEntitiesSire
         } else if (command instanceof DecimalType decimal) {
             seconds = decimal.toBigDecimal();
         }
-        if (seconds == null || seconds.signum() < 0) {
+        if (seconds == null || seconds.signum() < 0 || seconds.compareTo(MAX_DURATION_SECONDS) > 0) {
             return null;
         }
         return seconds.intValue();
@@ -183,8 +185,30 @@ public class SirenMessageHandler extends AbstractMessageHandler<ListEntitiesSire
 
     @Override
     public void handleState(SirenStateResponse rsp) {
-        findChannelByKeyAndField(rsp.getKey(), CHANNEL_STATE)
+        int key = rsp.getKey();
+        findChannelByKeyAndField(key, CHANNEL_STATE)
                 .ifPresent(channel -> handler.updateState(channel.getUID(), OnOffType.from(rsp.getState())));
+        // The device resends its state after every (re)connect, when all channels were set to UNDEF. Show the
+        // stored settings again, as they are what the next ON will send.
+        Settings stored = settings.get(key);
+        if (stored != null) {
+            String tone = stored.tone;
+            Integer duration = stored.duration;
+            Float volume = stored.volume;
+            if (tone != null) {
+                updateSetting(key, CHANNEL_TONE, new StringType(tone));
+            }
+            if (duration != null) {
+                updateSetting(key, CHANNEL_DURATION, new QuantityType<>(duration, Units.SECOND));
+            }
+            if (volume != null) {
+                updateSetting(key, CHANNEL_VOLUME, new PercentType(Math.round(volume * 100)));
+            }
+        }
+    }
+
+    private void updateSetting(int key, String field, State state) {
+        findChannelByKeyAndField(key, field).ifPresent(channel -> handler.updateState(channel.getUID(), state));
     }
 
     static class Settings {

@@ -125,6 +125,40 @@ class SirenMessageHandlerTest {
     }
 
     @Test
+    void rejectsDurationAboveIntRange() throws Exception {
+        buildFull();
+        sirenHandler.handleCommand(channel(CHANNEL_DURATION), new DecimalType(2147483648L), KEY);
+        sirenHandler.handleCommand(channel(CHANNEL_DURATION), new DecimalType(4294967296L), KEY);
+        verify(handler, never()).updateState(any(), any());
+        sirenHandler.handleCommand(channel(CHANNEL_STATE), OnOffType.ON, KEY);
+        verify(handler)
+                .sendMessage(SirenCommandRequest.newBuilder().setKey(KEY).setHasState(true).setState(true).build());
+    }
+
+    @Test
+    void stateRepublishesStoredSettings() throws Exception {
+        buildFull();
+        sirenHandler.handleCommand(channel(CHANNEL_TONE), new StringType("wail"), KEY);
+        sirenHandler.handleCommand(channel(CHANNEL_DURATION), new DecimalType(30), KEY);
+        sirenHandler.handleCommand(channel(CHANNEL_VOLUME), new PercentType(40), KEY);
+        clearInvocations(handler);
+
+        // after a reconnect every channel is UNDEF until the device resends its state
+        sirenHandler.handleState(SirenStateResponse.newBuilder().setKey(KEY).setState(false).build());
+        verify(handler).updateState(channel(CHANNEL_STATE).getUID(), OnOffType.OFF);
+        verify(handler).updateState(channel(CHANNEL_TONE).getUID(), new StringType("wail"));
+        verify(handler).updateState(channel(CHANNEL_DURATION).getUID(), new QuantityType<>(30, Units.SECOND));
+        verify(handler).updateState(channel(CHANNEL_VOLUME).getUID(), new PercentType(40));
+    }
+
+    @Test
+    void stateWithoutStoredSettingsOnlyUpdatesSwitch() {
+        buildFull();
+        sirenHandler.handleState(SirenStateResponse.newBuilder().setKey(KEY).setState(true).build());
+        verify(handler, times(1)).updateState(any(), any());
+    }
+
+    @Test
     void stateUpdatesSwitch() {
         buildFull();
         sirenHandler.handleState(SirenStateResponse.newBuilder().setKey(KEY).setState(true).build());
