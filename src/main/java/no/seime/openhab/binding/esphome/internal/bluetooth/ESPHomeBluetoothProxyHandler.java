@@ -95,6 +95,16 @@ public class ESPHomeBluetoothProxyHandler extends AbstractBluetoothBridgeHandler
     /** Last known free connection slots per ESPHome device. */
     private final Map<ThingUID, ConnectionSlots> connectionSlots = new ConcurrentHashMap<>();
 
+    /** Last reported Bluetooth scanner state per ESPHome device. */
+    private final Map<ThingUID, ScannerState> scannerStates = new ConcurrentHashMap<>();
+    /** True between {@link #scanStart()} and {@link #scanStop()}, while openHAB scans for new devices. */
+    private volatile boolean discoveryScanActive;
+    /**
+     * ESPHome devices switched to active scanning for a discovery scan, to be returned to their configured mode
+     * afterwards. Kept across reconnects, so an ESP that was offline when the scan stopped is returned when it is back.
+     */
+    private final Set<ThingUID> activatedForScan = ConcurrentHashMap.newKeySet();
+
     /**
      * Devices shown on the status page: heard within this time, or with a connection event within
      * {@link #HISTORY_WINDOW}.
@@ -221,6 +231,11 @@ public class ESPHomeBluetoothProxyHandler extends AbstractBluetoothBridgeHandler
                         // Only a subscribed handler is listed: an unlisted one is tried again on the next poll
                         if (!espHomeHandlers.contains(handler) && handler.listenForBLEAdvertisements(this)) {
                             espHomeHandlers.add(handler);
+                            if (discoveryScanActive) {
+                                activateForScan(handler);
+                            } else if (activatedForScan.contains(handler.getThing().getUID())) {
+                                restoreScannerMode(handler);
+                            }
                         }
 
                     }
@@ -275,6 +290,7 @@ public class ESPHomeBluetoothProxyHandler extends AbstractBluetoothBridgeHandler
         if (handler.getConnectionGeneration() <= upToGeneration) {
             // No newer connection has reported its slots
             connectionSlots.remove(handler.getThing().getUID());
+            scannerStates.remove(handler.getThing().getUID());
         }
         List<Long> lostAddresses = deviceLinks.entrySet().stream().filter(
                 entry -> entry.getValue().handler() == handler && entry.getValue().generation() <= upToGeneration)
@@ -310,6 +326,62 @@ public class ESPHomeBluetoothProxyHandler extends AbstractBluetoothBridgeHandler
                     .withLabel("Bluetooth Proxies").build();
             updateThing(editThing().withChannel(channel).build());
         }
+    }
+
+    /**
+     * Called when openHAB starts scanning for new Bluetooth devices, e.g. from the inbox. Switches the ESPs to active
+     * scanning, so devices also send their scan response, which often holds the name and more service data.
+     */
+    @Override
+    public void scanStart() {
+        super.scanStart();
+        synchronized (this) {
+            discoveryScanActive = true;
+            espHomeHandlers.forEach(this::activateForScan);
+        }
+    }
+
+    /**
+     * Called when openHAB stops scanning for new Bluetooth devices. Returns the ESPs switched to active scanning to
+     * their configured mode.
+     */
+    @Override
+    public void scanStop() {
+        super.scanStop();
+        synchronized (this) {
+            discoveryScanActive = false;
+            espHomeHandlers.stream().filter(handler -> activatedForScan.contains(handler.getThing().getUID()))
+                    .forEach(this::restoreScannerMode);
+        }
+    }
+
+    /**
+     * Switches the ESP to active scanning, unless its firmware cannot or it already scans actively by configuration.
+     */
+    private void activateForScan(ESPHomeHandler handler) {
+        ThingUID uid = handler.getThing().getUID();
+        ScannerState state = scannerStates.get(uid);
+        if (!handler.supportsBluetoothScannerMode()
+                || state != null && state.configuredMode() == BluetoothScannerMode.BLUETOOTH_SCANNER_MODE_ACTIVE) {
+            return;
+        }
+        logger.debug("[{}] Switching Bluetooth scanner to active for discovery", uid);
+        activatedForScan.add(uid);
+        handler.sendBluetoothCommand(BluetoothScannerSetModeRequest.newBuilder()
+                .setMode(BluetoothScannerMode.BLUETOOTH_SCANNER_MODE_ACTIVE).build());
+    }
+
+    /**
+     * Returns an ESP switched to active scanning for discovery to its configured mode, passive if that is unknown.
+     */
+    private void restoreScannerMode(ESPHomeHandler handler) {
+        ThingUID uid = handler.getThing().getUID();
+        ScannerState state = scannerStates.get(uid);
+        BluetoothScannerMode mode = state == null ? BluetoothScannerMode.BLUETOOTH_SCANNER_MODE_PASSIVE
+                : state.configuredMode();
+        logger.debug("[{}] Returning Bluetooth scanner to configured mode {}", uid, mode);
+        activatedForScan.remove(uid);
+        handler.sendBluetoothCommand(BluetoothScannerSetModeRequest.newBuilder().setMode(mode).build());
     }
 
     @Override
@@ -351,8 +423,18 @@ public class ESPHomeBluetoothProxyHandler extends AbstractBluetoothBridgeHandler
             connectionSlots.put(handler.getThing().getUID(), new ConnectionSlots(rsp.getFree(), rsp.getLimit(),
                     clock.instant(), rsp.getAllocatedList().stream().filter(a -> a != 0).toList()));
         } else if (message instanceof BluetoothScannerStateResponse rsp) {
-            logger.debug("Received BluetoothScannerStateResponse from {} with status {}, currently ignored",
-                    handler.getThing().getUID(), rsp.getState());
+            logger.debug("[{}] Bluetooth scanner {}, mode {}, configured mode {}", handler.getThing().getUID(),
+                    rsp.getState(), rsp.getMode(), rsp.getConfiguredMode());
+            if (rsp.getState() == BluetoothScannerState.BLUETOOTH_SCANNER_STATE_FAILED) {
+                logger.warn("[{}] Bluetooth scanner on the ESP failed", handler.getThing().getUID());
+            }
+            scannerStates.put(handler.getThing().getUID(),
+                    new ScannerState(rsp.getState(), rsp.getMode(), rsp.getConfiguredMode(), clock.instant()));
+            if (!discoveryScanActive && rsp.getMode() != rsp.getConfiguredMode()) {
+                // The ESP keeps a mode set over the API until it reboots, also after openHAB restarted during a scan.
+                // Only the subscribed API client receives the scanner state, so no other client's choice is undone.
+                restoreScannerMode(handler);
+            }
         } else if (message instanceof BluetoothDevicePairingResponse rsp) {
             logger.debug("[{}] Pairing response for {}: error={}", handler.getThing().getUID(), rsp.getAddress(),
                     rsp.getError());
@@ -685,6 +767,7 @@ public class ESPHomeBluetoothProxyHandler extends AbstractBluetoothBridgeHandler
                         .equals(thing.getConfiguration().get(BindingConstants.CONFIG_ENABLE_BLUETOOTH_PROXY)))
                 .sorted(Comparator.comparing(thing -> thing.getUID().getAsString())).forEach(thing -> {
                     ConnectionSlots slots = connectionSlots.get(thing.getUID());
+                    ScannerState scanner = scannerStates.get(thing.getUID());
                     String uid = thing.getUID().getAsString();
                     esps.add(new ProxyStatusSnapshot.EspStatus(uid, Objects.requireNonNullElse(thing.getLabel(), uid),
                             thing.getStatus().toString(), activeEsps.contains(thing.getUID()),
@@ -693,13 +776,37 @@ public class ESPHomeBluetoothProxyHandler extends AbstractBluetoothBridgeHandler
                             slots == null ? List.of()
                                     : slots.allocated().stream()
                                             .map(a -> BluetoothAddressUtil.createAddress(a).toString()).toList(),
-                            devicesHeard.getOrDefault(uid, 0)));
+                            devicesHeard.getOrDefault(uid, 0), scanner == null ? "" : scannerStateName(scanner.state()),
+                            scanner == null ? "" : scannerModeName(scanner.mode()),
+                            scanner == null ? "" : scannerModeName(scanner.configuredMode())));
                 });
 
         return new ProxyStatusSnapshot(proxyUid.getAsString(),
                 Objects.requireNonNullElse(getThing().getLabel(), proxyUid.getAsString()),
                 getThing().getStatus().toString(), now.toEpochMilli(), esps, devices, connections,
                 connectionHistory.getEvents());
+    }
+
+    /** @return e.g. "running" for {@code BLUETOOTH_SCANNER_STATE_RUNNING} */
+    private static String scannerStateName(BluetoothScannerState state) {
+        return state.name().replace("BLUETOOTH_SCANNER_STATE_", "").toLowerCase(Locale.ROOT);
+    }
+
+    /** @return "active" or "passive" */
+    private static String scannerModeName(BluetoothScannerMode mode) {
+        return mode.name().replace("BLUETOOTH_SCANNER_MODE_", "").toLowerCase(Locale.ROOT);
+    }
+
+    /**
+     * Bluetooth scanner state as last reported by an ESP.
+     *
+     * @param state whether the scanner runs, has failed, ...
+     * @param mode the mode the scanner uses now
+     * @param configuredMode the mode set in the ESP's configuration
+     * @param updated when the state was reported
+     */
+    record ScannerState(BluetoothScannerState state, BluetoothScannerMode mode, BluetoothScannerMode configuredMode,
+            Instant updated) {
     }
 
     /**

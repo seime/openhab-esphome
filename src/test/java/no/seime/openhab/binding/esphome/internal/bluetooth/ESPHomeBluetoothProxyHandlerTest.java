@@ -30,6 +30,10 @@ import org.openhab.core.thing.binding.builder.BridgeBuilder;
 
 import io.esphome.api.BluetoothConnectionsFreeResponse;
 import io.esphome.api.BluetoothDeviceConnectionResponse;
+import io.esphome.api.BluetoothScannerMode;
+import io.esphome.api.BluetoothScannerSetModeRequest;
+import io.esphome.api.BluetoothScannerState;
+import io.esphome.api.BluetoothScannerStateResponse;
 import no.seime.openhab.binding.esphome.internal.BindingConstants;
 import no.seime.openhab.binding.esphome.internal.MonitoredCompositeExecutorService;
 import no.seime.openhab.binding.esphome.internal.bluetooth.BluetoothConnectionHistory.EventType;
@@ -376,5 +380,117 @@ public class ESPHomeBluetoothProxyHandlerTest {
         ArgumentCaptor<ThingStatusInfo> captor = ArgumentCaptor.forClass(ThingStatusInfo.class);
         verify(callback, atLeast(0)).statusUpdated(any(), captor.capture());
         return captor.getAllValues().stream().map(ThingStatusInfo::getStatus).toList();
+    }
+
+    private static final BluetoothScannerSetModeRequest SET_ACTIVE = BluetoothScannerSetModeRequest.newBuilder()
+            .setMode(BluetoothScannerMode.BLUETOOTH_SCANNER_MODE_ACTIVE).build();
+    private static final BluetoothScannerSetModeRequest SET_PASSIVE = BluetoothScannerSetModeRequest.newBuilder()
+            .setMode(BluetoothScannerMode.BLUETOOTH_SCANNER_MODE_PASSIVE).build();
+
+    private void scanner(ESPHomeHandler esp, BluetoothScannerMode mode, BluetoothScannerMode configuredMode) {
+        proxy.handleBluetoothMessage(BluetoothScannerStateResponse.newBuilder()
+                .setState(BluetoothScannerState.BLUETOOTH_SCANNER_STATE_RUNNING).setMode(mode)
+                .setConfiguredMode(configuredMode).build(), esp);
+    }
+
+    private void listAll() throws Exception {
+        for (ESPHomeHandler esp : List.of(espA, espB, espC)) {
+            when(esp.listenForBLEAdvertisements(proxy)).thenReturn(true);
+        }
+        pollEsps();
+    }
+
+    @Test
+    void discoveryScanSwitchesPassiveEspsToActiveAndBack() throws Exception {
+        when(espA.supportsBluetoothScannerMode()).thenReturn(true);
+        when(espB.supportsBluetoothScannerMode()).thenReturn(true);
+        listAll();
+        scanner(espA, BluetoothScannerMode.BLUETOOTH_SCANNER_MODE_PASSIVE,
+                BluetoothScannerMode.BLUETOOTH_SCANNER_MODE_PASSIVE);
+        scanner(espB, BluetoothScannerMode.BLUETOOTH_SCANNER_MODE_ACTIVE,
+                BluetoothScannerMode.BLUETOOTH_SCANNER_MODE_ACTIVE);
+
+        proxy.scanStart();
+
+        verify(espA).sendBluetoothCommand(SET_ACTIVE);
+        verify(espB, never()).sendBluetoothCommand(any(BluetoothScannerSetModeRequest.class));
+        verify(espC, never()).sendBluetoothCommand(any(BluetoothScannerSetModeRequest.class));
+
+        proxy.scanStop();
+
+        verify(espA).sendBluetoothCommand(SET_PASSIVE);
+        verify(espB, never()).sendBluetoothCommand(any(BluetoothScannerSetModeRequest.class));
+        verify(espC, never()).sendBluetoothCommand(any(BluetoothScannerSetModeRequest.class));
+    }
+
+    @Test
+    void espRegisteringDuringDiscoveryScanIsSwitchedToActive() throws Exception {
+        when(espA.supportsBluetoothScannerMode()).thenReturn(true);
+        proxy.scanStart();
+
+        listAll();
+
+        verify(espA).sendBluetoothCommand(SET_ACTIVE);
+    }
+
+    @Test
+    void espOfflineWhenDiscoveryScanStopsIsReturnedWhenBack() throws Exception {
+        when(espA.supportsBluetoothScannerMode()).thenReturn(true);
+        listAll();
+        proxy.scanStart();
+        verify(espA).sendBluetoothCommand(SET_ACTIVE);
+
+        when(espA.getThing().getStatus()).thenReturn(ThingStatus.OFFLINE);
+        pollEsps();
+        proxy.scanStop();
+        verify(espA, never()).sendBluetoothCommand(SET_PASSIVE);
+
+        when(espA.getThing().getStatus()).thenReturn(ThingStatus.ONLINE);
+        pollEsps();
+        verify(espA).sendBluetoothCommand(SET_PASSIVE);
+
+        clearInvocations(espA);
+        when(espA.getThing().getStatus()).thenReturn(ThingStatus.OFFLINE);
+        pollEsps();
+        when(espA.getThing().getStatus()).thenReturn(ThingStatus.ONLINE);
+        pollEsps();
+        verify(espA, never()).sendBluetoothCommand(any(BluetoothScannerSetModeRequest.class));
+    }
+
+    @Test
+    void snapshotShowsScannerState() {
+        proxy.handleBluetoothMessage(BluetoothScannerStateResponse.newBuilder()
+                .setState(BluetoothScannerState.BLUETOOTH_SCANNER_STATE_FAILED)
+                .setMode(BluetoothScannerMode.BLUETOOTH_SCANNER_MODE_ACTIVE)
+                .setConfiguredMode(BluetoothScannerMode.BLUETOOTH_SCANNER_MODE_PASSIVE).build(), espA);
+
+        ProxyStatusSnapshot snapshot = proxy.getStatusSnapshot();
+
+        ProxyStatusSnapshot.EspStatus a = snapshot.esps().stream().filter(e -> e.uid().equals("esphome:device:a"))
+                .findFirst().orElseThrow();
+        assertEquals("failed", a.scannerState());
+        assertEquals("active", a.scannerMode());
+        assertEquals("passive", a.scannerConfiguredMode());
+        ProxyStatusSnapshot.EspStatus b = snapshot.esps().stream().filter(e -> e.uid().equals("esphome:device:b"))
+                .findFirst().orElseThrow();
+        assertEquals("", b.scannerState());
+    }
+
+    @Test
+    void espLeftActiveOutsideADiscoveryScanIsReturnedToConfiguredMode() {
+        scanner(espA, BluetoothScannerMode.BLUETOOTH_SCANNER_MODE_ACTIVE,
+                BluetoothScannerMode.BLUETOOTH_SCANNER_MODE_PASSIVE);
+
+        verify(espA).sendBluetoothCommand(SET_PASSIVE);
+    }
+
+    @Test
+    void espActiveDuringADiscoveryScanIsLeftActive() {
+        proxy.scanStart();
+
+        scanner(espA, BluetoothScannerMode.BLUETOOTH_SCANNER_MODE_ACTIVE,
+                BluetoothScannerMode.BLUETOOTH_SCANNER_MODE_PASSIVE);
+
+        verify(espA, never()).sendBluetoothCommand(SET_PASSIVE);
     }
 }
