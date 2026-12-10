@@ -23,4 +23,5 @@ public class EntityTypes {
     public static final String UPDATE = "Update";
     public static final String INFRARED = "Infrared";
     public static final String SIREN = "Siren";
+    public static final String WATER_HEATER = "WaterHeater";
 }

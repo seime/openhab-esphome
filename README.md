@@ -261,6 +261,23 @@ and sends them when the siren is next turned on; until then the device's own def
 across restarts of openHAB or the binding.
 
 ESPHome itself has no siren component, so siren entities come from external components.
+### Water heater channels
+
+An ESPHome `water_heater` entity gets the channels its feature flags allow:
+
+| Channel                          | Item type            | Created when                                  |
+|----------------------------------|----------------------|-----------------------------------------------|
+| `<name>#current_temperature`     | `Number:Temperature` | the heater reports its current temperature (read-only) |
+| `<name>#target_temperature`      | `Number:Temperature` | the heater has a single target temperature    |
+| `<name>#target_temperature_low`  | `Number:Temperature` | the heater has a two-point target             |
+| `<name>#target_temperature_high` | `Number:Temperature` | the heater has a two-point target             |
+| `<name>#mode`                    | `String`             | the heater supports operation modes           |
+| `<name>#away`                    | `Switch`             | the heater supports away mode                 |
+| `<name>#on`                      | `Switch`             | the heater can be turned on and off           |
+
+Temperatures are shown in the unit the water heater reports. A target temperature sent with a unit is converted to that
+unit; a plain number is taken to be in it. The mode channel's options are the modes the heater supports, such as `ECO`,
+`ELECTRIC`, `PERFORMANCE`, `HIGH_DEMAND`, `HEAT_PUMP`, `GAS` or `OFF`.
 
 ### Voice assistant channel
 
@@ -693,7 +710,6 @@ The following entity types are **not** yet supported (please submit a PR of file
 
 - `camera`
 - `voice` - See PR
-- `water_heater`
 
 - `light` - not all modes are supported. Please create a PR if you need a specific mode.
 - `radio_frequency` - only `infrared` entities of the IR/RF proxy are supported.

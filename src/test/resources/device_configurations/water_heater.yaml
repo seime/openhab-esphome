@@ -1,0 +1,37 @@
+substitutions:
+  api_port: "6053"
+
+esphome:
+  name: virtual_water_heater
+
+host:
+  mac_address: "06:35:69:ab:f6:7a"
+
+logger:
+  level: VERY_VERBOSE
+
+api:
+  port: ${api_port}
+  encryption:
+    key: !secret emulator_encryption_key
+
+water_heater:
+  - platform: template
+    name: "Boiler"
+    id: boiler
+    optimistic: true
+    supported_modes:
+      - "OFF"
+      - ECO
+      - PERFORMANCE
+    current_temperature: !lambda "return 55.5;"
+    # keep the commanded value (optimistic); start at 60 until one is set
+    target_temperature: !lambda |-
+      float target = id(boiler).get_target_temperature();
+      return std::isnan(target) ? 60.0f : target;
+    is_on: !lambda "return true;"
+    away: !lambda "return false;"
+    visual:
+      min_temperature: 30
+      max_temperature: 80
+      target_temperature_step: 0.5

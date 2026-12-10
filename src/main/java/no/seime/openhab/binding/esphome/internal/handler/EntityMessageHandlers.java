@@ -81,6 +81,8 @@ final class EntityMessageHandlers {
                 InfraredRFReceiveEvent.class);
         register(EntityTypes.SIREN, new SirenMessageHandler(handler), ListEntitiesSirenResponse.class,
                 SirenStateResponse.class);
+        register(EntityTypes.WATER_HEATER, new WaterHeaterMessageHandler(handler),
+                ListEntitiesWaterHeaterResponse.class, WaterHeaterStateResponse.class);
     }
 
     private void register(String entityType,
