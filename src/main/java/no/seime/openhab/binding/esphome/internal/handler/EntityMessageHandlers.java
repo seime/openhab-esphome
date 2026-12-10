@@ -77,6 +77,8 @@ final class EntityMessageHandlers {
                 ListEntitiesMediaPlayerResponse.class, MediaPlayerStateResponse.class);
         register(EntityTypes.UPDATE, new UpdateMessageHandler(handler), ListEntitiesUpdateResponse.class,
                 UpdateStateResponse.class);
+        register(EntityTypes.INFRARED, new InfraredMessageHandler(handler), ListEntitiesInfraredResponse.class,
+                InfraredRFReceiveEvent.class);
     }
 
     private void register(String entityType,
