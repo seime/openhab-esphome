@@ -1,0 +1,28 @@
+substitutions:
+  api_port: "6053"
+
+esphome:
+  name: virtual-alarm-panel
+
+host:
+  mac_address: "06:35:69:ab:f6:7b"
+
+logger:
+  level: VERY_VERBOSE
+
+api:
+  port: ${api_port}
+  encryption:
+    key: !secret emulator_encryption_key
+
+alarm_control_panel:
+  - platform: template
+    name: "Alarm"
+    id: house_alarm
+    codes:
+      - "1234"
+    arming_away_time: 0s
+    arming_home_time: 0s
+    pending_time: 0s
+    trigger_time: 0s
+    restore_mode: ALWAYS_DISARMED

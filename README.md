@@ -279,6 +279,34 @@ Temperatures are shown in the unit the water heater reports. A target temperatur
 unit; a plain number is taken to be in it. The mode channel's options are the modes the heater supports, such as `ECO`,
 `ELECTRIC`, `PERFORMANCE`, `HIGH_DEMAND`, `HEAT_PUMP`, `GAS` or `OFF`.
 
+### Alarm control panel channels
+
+An ESPHome `alarm_control_panel` entity gets two channels:
+
+| Channel           | Item type | Description                                                                 |
+|-------------------|-----------|-----------------------------------------------------------------------------|
+| `<name>#state`    | `String`  | Read-only panel state: `DISARMED`, `ARMED_HOME`, `ARMED_AWAY`, `ARMED_NIGHT`, `ARMED_VACATION`, `ARMED_CUSTOM_BYPASS`, `PENDING`, `ARMING`, `DISARMING` or `TRIGGERED`. |
+| `<name>#command`  | `String`  | Command to send: `DISARM`, plus `ARM_AWAY`, `ARM_HOME`, `ARM_NIGHT`, `ARM_VACATION`, `ARM_CUSTOM_BYPASS` and `TRIGGER` as far as the panel supports them. |
+
+A panel can require a code to disarm, and optionally to arm. The code can be given in the command itself, like
+`DISARM:1234`. Without one, the command channel's `Code` parameter is used, if set; a code in the command takes
+precedence. With the parameter set, the command buttons in the UI work without typing the code. Without either, the
+command is sent without a code and the panel refuses it if it needs one.
+
+The `Code` parameter is stored in openHAB's configuration like any other channel parameter. Leave it empty and give the
+code in the command if you don't want it stored. The binding never writes the code to its logs.
+
+Rules DSL example:
+
+```xtend
+rule "Arm when leaving"
+when
+    Item Presence changed to OFF
+then
+    Alarm_Command.sendCommand("ARM_AWAY")
+end
+```
+
 ### Voice assistant channel
 
 With `voiceDialog` on, devices that stream their voice assistant's audio to openHAB get a `voiceAssistant` channel
