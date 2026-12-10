@@ -3,6 +3,7 @@ package no.seime.openhab.binding.esphome.internal.message;
 import static no.seime.openhab.binding.esphome.internal.message.InfraredMessageHandler.*;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.*;
 
 import java.util.ArrayList;
@@ -68,6 +69,10 @@ class InfraredMessageHandlerTest {
         build(CAPABILITY_RECEIVER);
         assertEquals(1, channels.size());
         assertEquals(ChannelKind.TRIGGER, channel(CHANNEL_RECEIVE).getKind());
+        assertNull(channel(CHANNEL_RECEIVE).getAcceptedItemType());
+        verify(handler)
+                .addChannelType(argThat(type -> type.getUID().equals(channel(CHANNEL_RECEIVE).getChannelTypeUID())
+                        && type.getKind() == ChannelKind.TRIGGER));
         assertTrue(channel(CHANNEL_RECEIVE).getDescription().contains("38000 Hz"));
     }
 
@@ -101,7 +106,8 @@ class InfraredMessageHandlerTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = { "", "abc", "9000,0,560", "9000,-500001", "9000,,560", "38000:", "9000x0", "-1:9000" })
+    @ValueSource(strings = { "", "abc", "9000,0,560", "9000,-500001", "9000,,560", "38000:", "9000x0", "-1:9000",
+            "9000,-2147483648" })
     void rejectsInvalidCommand(String text) throws Exception {
         build(CAPABILITY_TRANSMITTER);
         irHandler.handleCommand(channel(CHANNEL_TRANSMIT), new StringType(text), KEY);

@@ -72,8 +72,8 @@ public class InfraredMessageHandler
         }
 
         if ((capabilities & CAPABILITY_RECEIVER) != 0) {
-            ChannelType channelType = addChannelType(rsp.getName() + " Receive", itemType, Set.of("Status"), icon,
-                    rsp.getEntityCategory(), rsp.getDisabledByDefault());
+            ChannelType channelType = addTriggerChannelType(rsp.getName() + " Receive", icon, rsp.getEntityCategory(),
+                    rsp.getDisabledByDefault());
             String description = "Fires the raw infrared timings received, comma separated";
             if (rsp.getReceiverFrequency() > 0) {
                 description += " (receiver frequency " + rsp.getReceiverFrequency() + " Hz)";
@@ -81,7 +81,7 @@ public class InfraredMessageHandler
             Channel channel = ChannelBuilder
                     .create(createChannelUID(rsp.getName(), EntityTypes.INFRARED, CHANNEL_RECEIVE))
                     .withLabel(createChannelLabel(rsp.getName(), "Receive")).withDescription(description)
-                    .withKind(ChannelKind.TRIGGER).withType(channelType.getUID()).withAcceptedItemType(itemType)
+                    .withKind(ChannelKind.TRIGGER).withType(channelType.getUID())
                     .withConfiguration(configuration(EntityTypes.INFRARED, rsp.getKey(), CHANNEL_RECEIVE)).build();
             super.registerChannel(channel, channelType);
         }
@@ -143,7 +143,7 @@ public class InfraredMessageHandler
             List<Integer> timings = new ArrayList<>();
             for (String part : s.split(",", -1)) {
                 int timing = Integer.parseInt(part);
-                if (timing == 0 || Math.abs(timing) > MAX_TIMING_US) {
+                if (timing == 0 || Math.abs((long) timing) > MAX_TIMING_US) {
                     return null;
                 }
                 timings.add(timing);
