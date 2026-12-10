@@ -22,4 +22,5 @@ public class EntityTypes {
     public static final String MEDIA_PLAYER = "MediaPlayer";
     public static final String UPDATE = "Update";
     public static final String INFRARED = "Infrared";
+    public static final String SIREN = "Siren";
 }
