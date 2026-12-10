@@ -35,4 +35,19 @@ class ESPHomeHandlerCommandLoggingTest extends AbstractESPHomeHandlerTest {
         assertEquals(OnOffType.ON, handler.loggableCommand(relay.getUID(), OnOffType.ON));
         assertEquals(OnOffType.ON, handler.loggableCommand(new ChannelUID(thing.getUID(), "unknown"), OnOffType.ON));
     }
+
+    @Test
+    void textCommandsToChannelsWithoutEntityTypeAreRedacted() {
+        // as declared in a .things file (`String : alarm#command [ code="1234" ]`), before the device is listed
+        Configuration configuration = new Configuration();
+        configuration.put("code", "1234");
+        Channel declared = ChannelBuilder.create(new ChannelUID(thing.getUID(), "alarm#command"), "String")
+                .withConfiguration(configuration).build();
+        thing.setChannels(List.of(declared));
+
+        assertEquals(LogRedaction.REDACTED, handler.loggableCommand(declared.getUID(), new StringType("DISARM:1234")));
+        assertEquals(LogRedaction.REDACTED,
+                handler.loggableCommand(new ChannelUID(thing.getUID(), "unknown"), new StringType("DISARM:1234")));
+        assertEquals(OnOffType.ON, handler.loggableCommand(declared.getUID(), OnOffType.ON));
+    }
 }

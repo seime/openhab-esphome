@@ -506,13 +506,19 @@ public class ESPHomeHandler extends BaseThingHandler
     }
 
     /**
-     * The command as it may be logged: commands to an alarm control panel can carry its code.
+     * The command as it may be logged: commands to an alarm control panel can carry its code. A channel declared in a
+     * .things file has no entity type until the device has been listed, so text commands to such a channel are
+     * redacted too.
      */
     Object loggableCommand(ChannelUID channelUID, Command command) {
         Channel channel = getThing().getChannel(channelUID);
         Object entityType = channel == null ? null
                 : channel.getConfiguration().get(BindingConstants.CHANNEL_CONFIGURATION_ENTITY_TYPE);
-        return EntityTypes.ALARM_CONTROL_PANEL.equals(entityType) ? LogRedaction.REDACTED : command;
+        if (EntityTypes.ALARM_CONTROL_PANEL.equals(entityType)
+                || (entityType == null && command instanceof StringType)) {
+            return LogRedaction.REDACTED;
+        }
+        return command;
     }
 
     @Override
