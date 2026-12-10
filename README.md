@@ -245,6 +245,23 @@ then
 end
 ```
 
+### Siren channels
+
+An ESPHome `siren` entity gets a `<name>#state` Switch channel that turns the siren on and off. Depending on what the
+siren supports, it also gets:
+
+| Channel             | Item type     | Description                                       |
+|---------------------|---------------|---------------------------------------------------|
+| `<name>#tone`       | `String`      | Tone to play, chosen from the siren's tones.      |
+| `<name>#duration`   | `Number:Time` | How long the siren sounds. Plain numbers are seconds. |
+| `<name>#volume`     | `Dimmer`      | Volume in percent.                                |
+
+The device does not report tone, duration or volume. The binding keeps the last value sent to each of these channels
+and sends them when the siren is next turned on; until then the device's own defaults apply. The values are not kept
+across restarts of openHAB or the binding.
+
+ESPHome itself has no siren component, so siren entities come from external components.
+
 ### Voice assistant channel
 
 With `voiceDialog` on, devices that stream their voice assistant's audio to openHAB get a `voiceAssistant` channel
@@ -676,7 +693,6 @@ The following entity types are **not** yet supported (please submit a PR of file
 
 - `camera`
 - `voice` - See PR
-- `siren`
 - `water_heater`
 
 - `light` - not all modes are supported. Please create a PR if you need a specific mode.

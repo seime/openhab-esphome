@@ -79,6 +79,8 @@ final class EntityMessageHandlers {
                 UpdateStateResponse.class);
         register(EntityTypes.INFRARED, new InfraredMessageHandler(handler), ListEntitiesInfraredResponse.class,
                 InfraredRFReceiveEvent.class);
+        register(EntityTypes.SIREN, new SirenMessageHandler(handler), ListEntitiesSirenResponse.class,
+                SirenStateResponse.class);
     }
 
     private void register(String entityType,
