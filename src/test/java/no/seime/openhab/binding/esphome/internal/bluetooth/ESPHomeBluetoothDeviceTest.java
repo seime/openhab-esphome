@@ -240,6 +240,29 @@ public class ESPHomeBluetoothDeviceTest {
     }
 
     @Test
+    void repeatedDisconnectsDoNotPostponeTheDisconnectTimeout() {
+        connectVia(espA);
+        assertTrue(device.disconnect());
+        int timeoutsAfterFirstDisconnect = scheduledTimeouts.size();
+        Runnable disconnectTimeout = scheduledTimeouts.get(timeoutsAfterFirstDisconnect - 1);
+
+        // A thing handler retrying faster than the timeout calls disconnect() again after every refused connect
+        candidates(espB);
+        for (int i = 0; i < 5; i++) {
+            assertFalse(device.connect());
+            assertTrue(device.disconnect());
+        }
+
+        assertEquals(timeoutsAfterFirstDisconnect, scheduledTimeouts.size(), "the pending timeout must be kept");
+        verify(espA, times(1)).sendBluetoothCommand(argThat(ESPHomeBluetoothDeviceTest::isDisconnectRequest));
+
+        disconnectTimeout.run();
+
+        assertEquals(ConnectionState.DISCONNECTED, device.getConnectionState());
+        assertTrue(device.connect());
+    }
+
+    @Test
     void timeoutIsCancelledAndIgnoredOnceEspAnswers() {
         connectVia(espA);
         verify(scheduledFutures.get(0)).cancel(false);

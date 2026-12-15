@@ -576,6 +576,13 @@ public class ESPHomeBluetoothDevice extends BaseBluetoothDevice {
         ESPHomeHandler handler;
         synchronized (connectMonitor) {
             handler = lockToHandler;
+            if (handler != null && connectionState == ConnectionState.DISCONNECTING) {
+                // Already waiting for the ESP to confirm. Thing handlers call disconnect() again after every refused
+                // connect; restarting the timeout each time would postpone it forever if they retry faster than it.
+                logger.debug("[{}] Disconnect via ESPHome proxy {} already pending", address,
+                        handler.getThing().getUID());
+                return true;
+            }
             if (handler == null) {
                 if (!connectPending) {
                     return false;
@@ -589,6 +596,8 @@ public class ESPHomeBluetoothDevice extends BaseBluetoothDevice {
             } else {
                 // No failover on the disconnect answer
                 connectPending = false;
+                // Set under the monitor, so a concurrent disconnect() sees it and keeps this timeout
+                connectionState = ConnectionState.DISCONNECTING;
             }
         }
         if (handler == null) {
@@ -597,7 +606,6 @@ public class ESPHomeBluetoothDevice extends BaseBluetoothDevice {
             return true;
         }
         logger.debug("[{}] Disconnecting via ESPHome proxy {}", address, handler.getThing().getUID());
-        connectionState = ConnectionState.DISCONNECTING;
         startStateTimeout(ConnectionState.DISCONNECTING, handler);
         handler.sendBluetoothCommand(BluetoothDeviceRequest.newBuilder().setAddress(getAddressAsLong())
                 .setRequestType(BluetoothDeviceRequestType.BLUETOOTH_DEVICE_REQUEST_TYPE_DISCONNECT).build());
