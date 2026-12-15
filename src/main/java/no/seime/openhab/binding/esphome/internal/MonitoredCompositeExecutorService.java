@@ -56,6 +56,12 @@ public class MonitoredCompositeExecutorService implements ScheduledExecutorServi
     @Override
     public void shutdown() {
         statsFuture.cancel(false);
+        if (scheduler instanceof ScheduledThreadPoolExecutor stpe) {
+            // By default delayed tasks still fire after shutdown. They would be handed to the thread pool, which is
+            // shut down below, and be rejected, and awaitTermination would wait for the longest delay.
+            stpe.setExecuteExistingDelayedTasksAfterShutdownPolicy(false);
+            stpe.setContinueExistingPeriodicTasksAfterShutdownPolicy(false);
+        }
         scheduler.shutdown();
         executor.shutdown();
     }

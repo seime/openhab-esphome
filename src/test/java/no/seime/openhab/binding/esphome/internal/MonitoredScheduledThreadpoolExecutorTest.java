@@ -184,6 +184,23 @@ public class MonitoredScheduledThreadpoolExecutorTest {
     }
 
     @Test
+    public void testShutdownDropsDelayedTasks() throws Exception {
+        MonitoredCompositeExecutorService executor = new MonitoredCompositeExecutorService(
+                Executors.newScheduledThreadPool(1), (ThreadPoolExecutor) Executors.newCachedThreadPool(), 1000);
+
+        // like a reconnect scheduled by a handler shortly before the binding stops
+        AtomicBoolean ran = new AtomicBoolean(false);
+        executor.schedule(() -> ran.set(true), 300, TimeUnit.MILLISECONDS);
+
+        executor.shutdown();
+
+        // Terminates without waiting for the delay, and the task neither runs nor reaches the stopped thread pool
+        assertTrue(executor.awaitTermination(100, TimeUnit.MILLISECONDS));
+        Thread.sleep(400);
+        assertFalse(ran.get());
+    }
+
+    @Test
     public void testInvokeAllAndInvokeAny() throws Exception {
         MonitoredCompositeExecutorService executor = new MonitoredCompositeExecutorService(
                 Executors.newScheduledThreadPool(1), (ThreadPoolExecutor) Executors.newCachedThreadPool(), 1000);
