@@ -1,0 +1,8 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+reviews:
+  path_filters:
+    - "!**/*.png"
+    - "!src/main/protobuf/**"                 # upstream ESPHome api.proto copies
+    - "!src/main/java/com/southernstorm/**"   # vendored noise-java
+    - "!src/test/java/com/southernstorm/**"
+    - "!src/test/resources/**/.esphome/**"    # ESPHome build output used by tests
