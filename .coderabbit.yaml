@@ -1,5 +1,7 @@
 # yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
 reviews:
+  auto_review:
+    auto_pause_after_reviewed_commits: 0      # keep reviewing every push, never pause
   path_filters:
     - "!**/*.png"
     - "!src/main/protobuf/**"                 # upstream ESPHome api.proto copies
