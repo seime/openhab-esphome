@@ -703,7 +703,8 @@ For Python Scripting, use [
 ### Calling device actions
 
 [User-defined actions](https://esphome.io/components/api/#api-actions) on the device are exposed as `Thing` actions
-and can be executed from the Thing's Actions page in MainUI or from rules.
+and can be executed from rules, from the REST API, or from the Thing's Actions page in MainUI (openHAB 4.3 and newer;
+openHAB 4.2 has no such page).
 All actions of a device, including the [firmware upgrade](#firmware-upgrade-support), are in the scope `esphome`, and
 each device action is a method named after the action in lowerCamelCase. If that name is already taken, for example
 by a device action named `upgrade_firmware`, `Device` is appended (`upgradeFirmwareDevice`).
