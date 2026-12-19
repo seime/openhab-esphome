@@ -889,13 +889,15 @@ public class ESPHomeHandler extends BaseThingHandler
         addVoiceAssistantChannel();
         addFirmwareChannels();
 
-        registerThingActions();
+        boolean thingActionsComplete = registerThingActions();
 
         updateThing(editThing().withChannels(dynamicChannels).build());
         sweepOrphanedChannelTypes();
         logger.debug("[{}] Device interrogation complete, done updating thing channels", logPrefix);
         interrogated = true;
-        interrogatedCompilationTime = pendingCompilationTime;
+        // If the device's actions could not be generated, interrogate again on the next connection instead of
+        // reusing the incomplete Thing actions
+        interrogatedCompilationTime = thingActionsComplete ? pendingCompilationTime : null;
         refreshAudioServices();
         frameHelper.send(SubscribeStatesRequest.getDefaultInstance());
 
@@ -911,9 +913,12 @@ public class ESPHomeHandler extends BaseThingHandler
     /**
      * Registers a single Thing actions instance with the firmware upgrade action and all device actions, see
      * {@link ESPHomeThingActions}.
+     *
+     * @return false if the device's actions could not be generated, so only the firmware upgrade is registered
      */
-    private void registerThingActions() {
+    private boolean registerThingActions() {
         ESPHomeThingActions thingActions = new ESPHomeThingActions(this);
+        boolean complete = true;
         ClassLoader classLoader = thingActionClassLoader;
         if (!deviceActions.isEmpty() && classLoader != null) {
             try {
@@ -921,10 +926,12 @@ public class ESPHomeHandler extends BaseThingHandler
                         classLoader);
             } catch (Exception e) {
                 logger.warn("[{}] Error generating dynamic actions from device: {}", logPrefix, e.getMessage(), e);
+                complete = false;
             }
         }
         thingActionServiceRegistrations
                 .add(bundleContext.registerService(ThingActions.class, thingActions, new Hashtable<>()));
+        return complete;
     }
 
     private void onBluetoothMessage(GeneratedMessage message) {

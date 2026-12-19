@@ -2,15 +2,19 @@ package no.seime.openhab.binding.esphome.internal.handler.action;
 
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 import org.openhab.core.automation.annotation.ActionInput;
 import org.openhab.core.automation.annotation.RuleAction;
 import org.openhab.core.thing.binding.ThingActionsScope;
-
-import com.google.common.base.CaseFormat;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import io.esphome.api.ListEntitiesServicesArgument;
 import io.esphome.api.ListEntitiesServicesResponse;
@@ -44,9 +48,37 @@ public class DynamicThingActionsGenerator {
 
     private static final String FIRMWARE_UPGRADE_METHOD = "upgradeFirmware";
 
+    private static final Logger LOGGER = LoggerFactory.getLogger(DynamicThingActionsGenerator.class);
+
+    private static final Set<String> JAVA_KEYWORDS = Set.of("_", "abstract", "assert", "boolean", "break", "byte",
+            "case", "catch", "char", "class", "const", "continue", "default", "do", "double", "else", "enum", "extends",
+            "false", "final", "finally", "float", "for", "goto", "if", "implements", "import", "instanceof", "int",
+            "interface", "long", "native", "new", "null", "package", "private", "protected", "public", "return",
+            "short", "static", "strictfp", "super", "switch", "synchronized", "this", "throw", "throws", "transient",
+            "true", "try", "void", "volatile", "while");
+
     public static ESPHomeThingActions generateThingActions(List<ListEntitiesServicesResponse> deviceActions,
             ESPHomeHandler handler, ClassLoader thingActionClassLoader) throws ReflectiveOperationException {
 
+        Map<String, String> methodNames = allocateMethodNames(deviceActions);
+        List<ListEntitiesServicesResponse> usableActions = deviceActions;
+        DynamicType.Unloaded<ESPHomeThingActions> type;
+        try {
+            type = build(usableActions, methodNames).make();
+        } catch (RuntimeException e) {
+            // Don't let one action the class cannot be generated for remove all the others
+            usableActions = deviceActions.stream().filter(a -> canGenerate(a, methodNames, handler)).toList();
+            type = build(usableActions, methodNames).make();
+        }
+
+        ESPHomeThingActions instance = type.load(thingActionClassLoader, ClassLoadingStrategy.Default.INJECTION)
+                .getLoaded().getDeclaredConstructor(ESPHomeHandler.class).newInstance(handler);
+        instance.setDeviceActions(usableActions);
+        return instance;
+    }
+
+    private static DynamicType.Builder<ESPHomeThingActions> build(List<ListEntitiesServicesResponse> deviceActions,
+            Map<String, String> methodNames) {
         AnnotationDescription scope = AnnotationDescription.Builder.ofType(ThingActionsScope.class)
                 .define("name", ESPHomeThingActions.SCOPE).build();
 
@@ -55,22 +87,28 @@ public class DynamicThingActionsGenerator {
                 .intercept(SuperMethodCall.INSTANCE)
                 .attribute(MethodAttributeAppender.ForInstrumentedMethod.INCLUDING_RECEIVER);
 
-        Set<String> usedMethodNames = reservedMethodNames();
         for (ListEntitiesServicesResponse action : deviceActions) {
-            String methodName = uniqueMethodName(action.getName(), usedMethodNames);
-            builder = defineActionMethod(builder, action, methodName);
+            builder = defineActionMethod(builder, action, methodNames.get(action.getName()));
         }
+        return builder;
+    }
 
-        ESPHomeThingActions instance = builder.make()
-                .load(thingActionClassLoader, ClassLoadingStrategy.Default.INJECTION).getLoaded()
-                .getDeclaredConstructor(ESPHomeHandler.class).newInstance(handler);
-        instance.setDeviceActions(deviceActions);
-        return instance;
+    private static boolean canGenerate(ListEntitiesServicesResponse action, Map<String, String> methodNames,
+            ESPHomeHandler handler) {
+        try {
+            build(List.of(action), methodNames).make();
+            return true;
+        } catch (RuntimeException e) {
+            LOGGER.warn("[{}] Cannot create a Thing action for device action '{}', skipping it: {}",
+                    handler.getLogPrefix(), action.getName(), e.getMessage());
+            return false;
+        }
     }
 
     private static DynamicType.Builder<ESPHomeThingActions> defineActionMethod(
             DynamicType.Builder<ESPHomeThingActions> builder, ListEntitiesServicesResponse action, String methodName) {
-        String label = CaseFormat.LOWER_UNDERSCORE.to(CaseFormat.UPPER_CAMEL, action.getName().replace("_", " "));
+        String words = action.getName().replaceAll("[^A-Za-z0-9]+", " ").trim();
+        String label = words.isEmpty() ? methodName : Character.toUpperCase(words.charAt(0)) + words.substring(1);
         String description = String.format("Executes the api.actions.'%s' action on the device", action.getName());
         AnnotationDescription ruleAction = AnnotationDescription.Builder.ofType(RuleAction.class).define("label", label)
                 .define("description", description).build();
@@ -78,7 +116,9 @@ public class DynamicThingActionsGenerator {
         DynamicType.Builder.MethodDefinition.ParameterDefinition<ESPHomeThingActions> methodBuilder = builder
                 .defineMethod(methodName, void.class, Modifier.PUBLIC);
 
+        int index = 0;
         for (ListEntitiesServicesArgument arg : action.getArgsList()) {
+            // openHAB identifies inputs by the annotation name, so the Java parameter name only needs to be legal
             AnnotationDescription inputAnnotation = AnnotationDescription.Builder.ofType(ActionInput.class)
                     .define("name", arg.getName()).define("label", arg.getName())
                     .define("description",
@@ -86,8 +126,8 @@ public class DynamicThingActionsGenerator {
                                     + (isArrayType(arg.getType()) ? " (array, separate values with comma)" : ""))
                     .build();
 
-            methodBuilder = methodBuilder.withParameter(mapServiceArgumentTypeToJavaType(arg.getType()), arg.getName())
-                    .annotateParameter(inputAnnotation);
+            methodBuilder = methodBuilder.withParameter(mapServiceArgumentTypeToJavaType(arg.getType()),
+                    parameterName(arg.getName(), index++)).annotateParameter(inputAnnotation);
         }
 
         return methodBuilder.intercept(new ParameterMapImplementation(action.getName(), action.getArgsList()))
@@ -112,17 +152,58 @@ public class DynamicThingActionsGenerator {
     }
 
     /**
-     * The device action name in lowerCamelCase, with a "Device" suffix if that name is already taken, e.g. by the
-     * firmware upgrade action for a device action named {@code upgrade_firmware}.
+     * Assigns each device action (by action name) its method name, independent of the order the device lists them in.
+     * Every action whose {@link #toMethodName natural name} is free gets it; the others get a "Device" suffix, assigned
+     * in order of their action names. So an added action never takes the name of an existing one.
      */
-    static String uniqueMethodName(String actionName, Set<String> usedMethodNames) {
-        String base = CaseFormat.LOWER_UNDERSCORE.to(CaseFormat.LOWER_CAMEL, actionName);
-        String name = base;
-        for (int i = 1; usedMethodNames.contains(name); i++) {
-            name = base + "Device" + (i == 1 ? "" : String.valueOf(i));
+    static Map<String, String> allocateMethodNames(List<ListEntitiesServicesResponse> deviceActions) {
+        Set<String> used = reservedMethodNames();
+        Map<String, String> methodNames = new HashMap<>();
+        List<String> clashing = new ArrayList<>();
+        for (String actionName : deviceActions.stream().map(ListEntitiesServicesResponse::getName).distinct().sorted()
+                .toList()) {
+            String name = toMethodName(actionName);
+            if (used.add(name)) {
+                methodNames.put(actionName, name);
+            } else {
+                clashing.add(actionName);
+            }
         }
-        usedMethodNames.add(name);
-        return name;
+        for (String actionName : clashing) {
+            String base = toMethodName(actionName);
+            String name = base + "Device";
+            for (int i = 2; used.contains(name); i++) {
+                name = base + "Device" + i;
+            }
+            used.add(name);
+            methodNames.put(actionName, name);
+        }
+        return methodNames;
+    }
+
+    /**
+     * The device action name in lowerCamelCase, as a legal Java method name that openHAB's REST route accepts (letters
+     * and digits only). ESPHome action names may contain '-' and '_' and start with a digit.
+     */
+    static String toMethodName(String actionName) {
+        StringBuilder name = new StringBuilder();
+        for (String token : actionName.split("[^A-Za-z0-9]+")) {
+            if (!token.isEmpty()) {
+                String lower = token.toLowerCase(Locale.ROOT);
+                name.append(name.isEmpty() ? lower : Character.toUpperCase(lower.charAt(0)) + lower.substring(1));
+            }
+        }
+        if (name.isEmpty() || Character.isDigit(name.charAt(0))) {
+            name.insert(0, "action");
+        }
+        return JAVA_KEYWORDS.contains(name.toString()) ? name + "Action" : name.toString();
+    }
+
+    static String parameterName(String argumentName, int index) {
+        boolean legal = !argumentName.isEmpty() && Character.isJavaIdentifierStart(argumentName.charAt(0))
+                && argumentName.chars().allMatch(Character::isJavaIdentifierPart)
+                && !JAVA_KEYWORDS.contains(argumentName);
+        return legal ? argumentName : "arg" + index;
     }
 
     private static boolean isArrayType(ServiceArgType type) {

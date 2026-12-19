@@ -6,8 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Method;
 import java.util.Arrays;
-import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -15,6 +15,7 @@ import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
+import org.openhab.core.automation.annotation.ActionInput;
 import org.openhab.core.automation.annotation.ActionOutputs;
 import org.openhab.core.automation.annotation.RuleAction;
 import org.openhab.core.thing.binding.ThingActionsScope;
@@ -105,12 +106,71 @@ public class DynamicThingActionsGeneratorTest {
     }
 
     @Test
-    public void uniqueMethodName() {
-        Set<String> used = new HashSet<>(Set.of("upgradeFirmware"));
-        assertEquals("resetAlert", DynamicThingActionsGenerator.uniqueMethodName("reset_alert", used));
-        assertEquals("upgradeFirmwareDevice", DynamicThingActionsGenerator.uniqueMethodName("upgrade_firmware", used));
-        assertEquals("upgradeFirmwareDevice2", DynamicThingActionsGenerator.uniqueMethodName("upgrade_firmware", used));
-        assertTrue(used.containsAll(List.of("resetAlert", "upgradeFirmwareDevice", "upgradeFirmwareDevice2")));
+    public void methodNamesAreLegalJavaAndRouteCompatible() {
+        assertEquals("resetFilterPressureAlert",
+                DynamicThingActionsGenerator.toMethodName("reset_filter_pressure_alert"));
+        assertEquals("resetFilterPressureAlert",
+                DynamicThingActionsGenerator.toMethodName("reset-filter-pressure-alert"));
+        assertEquals("action1stReset", DynamicThingActionsGenerator.toMethodName("1st_reset"));
+        assertEquals("packageAction", DynamicThingActionsGenerator.toMethodName("package"));
+        assertEquals("action2x", DynamicThingActionsGenerator.toMethodName("action_2x"));
+
+        assertEquals("threshold", DynamicThingActionsGenerator.parameterName("threshold", 0));
+        assertEquals("arg1", DynamicThingActionsGenerator.parameterName("package", 1));
+        assertEquals("arg2", DynamicThingActionsGenerator.parameterName("set-x", 2));
+    }
+
+    @Test
+    public void actionsWithNonJavaNamesAreGeneratedAndReceiveTheirArguments() throws Exception {
+        ESPHomeThingActions actions = generate(action(5, "reset-filter-pressure-alert", ListEntitiesServicesArgument
+                .newBuilder().setName("package").setType(ServiceArgType.SERVICE_ARG_TYPE_INT).build()),
+                action(6, "1st_reset"));
+
+        assertEquals(Set.of("upgradeFirmware", "resetFilterPressureAlert", "action1stReset"),
+                ruleActionMethodNames(actions));
+        assertExecutableFromMainUI(actions);
+
+        Method method = actions.getClass().getDeclaredMethod("resetFilterPressureAlert", Integer.class);
+        assertEquals("package", method.getParameters()[0].getAnnotation(ActionInput.class).name());
+        method.invoke(actions, 3);
+
+        ExecuteServiceRequest request = sentRequest();
+        assertEquals(5, request.getKey());
+        assertEquals(3, request.getArgs(0).getInt());
+    }
+
+    @Test
+    public void clashingMethodNamesDoNotDependOnActionOrder() throws Exception {
+        ListEntitiesServicesResponse upgradeFirmware = action(7, "upgrade_firmware");
+        ListEntitiesServicesResponse upgradeFirmwareDevice = action(8, "upgrade_firmware_device");
+
+        for (List<ListEntitiesServicesResponse> order : List.of(List.of(upgradeFirmware, upgradeFirmwareDevice),
+                List.of(upgradeFirmwareDevice, upgradeFirmware))) {
+            // A natural name is never taken by another action's suffix
+            assertEquals(Map.of("upgrade_firmware", "upgradeFirmwareDevice2", "upgrade_firmware_device",
+                    "upgradeFirmwareDevice"), DynamicThingActionsGenerator.allocateMethodNames(order));
+
+            Mockito.reset(handler);
+            ESPHomeThingActions actions = DynamicThingActionsGenerator.generateThingActions(order, handler,
+                    new ClassLoader(getClass().getClassLoader()) {
+                    });
+            actions.getClass().getDeclaredMethod("upgradeFirmwareDevice").invoke(actions);
+            assertEquals(8, sentRequest().getKey());
+            Mockito.reset(handler);
+            actions.getClass().getDeclaredMethod("upgradeFirmwareDevice2").invoke(actions);
+            assertEquals(7, sentRequest().getKey());
+        }
+    }
+
+    @Test
+    public void actionThatCannotBeGeneratedDoesNotRemoveTheOthers() throws Exception {
+        ListEntitiesServicesArgument x = ListEntitiesServicesArgument.newBuilder().setName("x")
+                .setType(ServiceArgType.SERVICE_ARG_TYPE_BOOL).build();
+        ESPHomeThingActions actions = generate(action(1, "broken", x, x), action(2, "reset_alert"));
+
+        assertEquals(Set.of("upgradeFirmware", "resetAlert"), ruleActionMethodNames(actions));
+        actions.getClass().getDeclaredMethod("resetAlert").invoke(actions);
+        assertEquals(2, sentRequest().getKey());
     }
 
     @Test
