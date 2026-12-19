@@ -91,9 +91,12 @@ public class DynamicThingActionsGenerator {
     /**
      * openHAB's REST route for executing thing actions only accepts letters, digits and '-' in the scope, so the
      * underscores in ESPHome action names must be replaced; otherwise the action cannot be run from MainUI.
+     * openHAB keeps only one actions instance per scope and Thing, so a device action that would get the scope of a
+     * built-in action (e.g. a device action named {@code firmware_upgrade}) gets a "-device" suffix instead.
      */
     static String scopeName(String actionName) {
-        return "esphome-" + actionName.replace('_', '-');
+        String scope = "esphome-" + actionName.replace('_', '-');
+        return FirmwareUpgradeAction.SCOPE.equals(scope) ? scope + "-device" : scope;
     }
 
     private static boolean isArrayType(ServiceArgType type) {

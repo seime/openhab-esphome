@@ -17,9 +17,11 @@ import no.seime.openhab.binding.esphome.internal.ESPHomeVersionService;
 import no.seime.openhab.binding.esphome.internal.FirmwareUpgradeService;
 import no.seime.openhab.binding.esphome.internal.handler.ESPHomeHandler;
 
-@ThingActionsScope(name = "esphome-firmware-upgrade")
+@ThingActionsScope(name = FirmwareUpgradeAction.SCOPE)
 @NonNullByDefault
 public class FirmwareUpgradeAction implements ThingActions {
+
+    public static final String SCOPE = "esphome-firmware-upgrade";
 
     @Nullable
     private ESPHomeHandler handler;

@@ -1,6 +1,7 @@
 package no.seime.openhab.binding.esphome.internal.handler.action;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Method;
@@ -53,5 +54,20 @@ public class DynamicThingActionsGeneratorTest {
         Mockito.verify(handler).executeAPIAction(captor.capture());
         assertEquals(42, captor.getValue().getKey());
         assertEquals(1.5f, captor.getValue().getArgs(0).getFloat(), 0.0001f);
+    }
+
+    @Test
+    public void deviceActionNamedLikeBuiltInActionGetsDistinctScope() throws Exception {
+        ListEntitiesServicesResponse rsp = ListEntitiesServicesResponse.newBuilder().setKey(7)
+                .setName("firmware_upgrade").build();
+
+        AbstractESPHomeThingAction action = DynamicThingActionsGenerator.generateDynamicThingAction(rsp,
+                new ClassLoader(getClass().getClassLoader()) {
+                });
+
+        String scope = action.getClass().getAnnotation(ThingActionsScope.class).name();
+        assertEquals("esphome-firmware-upgrade-device", scope);
+        assertNotEquals(FirmwareUpgradeAction.class.getAnnotation(ThingActionsScope.class).name(), scope);
+        assertTrue(ACTION_UID_PATH_REGEX.matcher(scope + ".firmwareUpgrade").matches());
     }
 }

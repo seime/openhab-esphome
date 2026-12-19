@@ -703,9 +703,12 @@ For Python Scripting, use [
 ### Calling device actions
 
 [User-defined actions](https://esphome.io/components/api/#api-actions) on the device are exposed as `Thing` actions
-and can be executed from the Thing's Actions page in MainUI or from rules.
+and can be executed from rules. They can also be executed from the Thing's Actions page in MainUI on openHAB 5.3 or
+newer; older openHAB versions only accept action scopes with at most one hyphen there, so use a rule instead.
 The action scope is `esphome-` followed by the action name with underscores replaced by hyphens, and the method name is
-the action name in lowerCamelCase. For example, an action named `reset_filter_pressure_alert` becomes:
+the action name in lowerCamelCase. A device action named `firmware_upgrade` gets the scope
+`esphome-firmware-upgrade-device`, because `esphome-firmware-upgrade` is used by the binding's own firmware upgrade
+action. For example, an action named `reset_filter_pressure_alert` becomes:
 
 ```java
 val actions = getActions("esphome-reset-filter-pressure-alert", "esphome:device:mydevice")
