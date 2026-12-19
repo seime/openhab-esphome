@@ -58,9 +58,8 @@ import no.seime.openhab.binding.esphome.internal.comm.*;
 import no.seime.openhab.binding.esphome.internal.comm.ConnectionTargetResolver.ResolvedConnectionTarget;
 import no.seime.openhab.binding.esphome.internal.discovery.ESPHomeMDNSHostnameResolver;
 import no.seime.openhab.binding.esphome.internal.handler.EncryptionKeyProvisioning.AdoptionFailedException;
-import no.seime.openhab.binding.esphome.internal.handler.action.AbstractESPHomeThingAction;
 import no.seime.openhab.binding.esphome.internal.handler.action.DynamicThingActionsGenerator;
-import no.seime.openhab.binding.esphome.internal.handler.action.FirmwareUpgradeAction;
+import no.seime.openhab.binding.esphome.internal.handler.action.ESPHomeThingActions;
 import no.seime.openhab.binding.esphome.internal.message.*;
 import no.seime.openhab.binding.esphome.internal.message.statesubscription.ESPHomeEventSubscriber;
 import no.seime.openhab.binding.esphome.internal.message.statesubscription.EventSubscription;
@@ -155,6 +154,8 @@ public class ESPHomeHandler extends BaseThingHandler
     private String resolvedIpAddressForCurrentConnection;
 
     private final Set<ServiceRegistration<?>> thingActionServiceRegistrations = new HashSet<>();
+    // User-defined actions (api.actions) received during the current interrogation
+    private final List<ListEntitiesServicesResponse> deviceActions = new ArrayList<>();
     private final DeviceAudioManager audioManager;
     private final VoiceLocationResolver voiceLocationResolver;
 
@@ -888,8 +889,7 @@ public class ESPHomeHandler extends BaseThingHandler
         addVoiceAssistantChannel();
         addFirmwareChannels();
 
-        thingActionServiceRegistrations.add(
-                bundleContext.registerService(ThingActions.class, new FirmwareUpgradeAction(this), new Hashtable<>()));
+        registerThingActions();
 
         updateThing(editThing().withChannels(dynamicChannels).build());
         sweepOrphanedChannelTypes();
@@ -905,16 +905,26 @@ public class ESPHomeHandler extends BaseThingHandler
 
     private void onListEntitiesServices(ListEntitiesServicesResponse response) {
         logger.debug("[{}] Received list entities services response {}", logPrefix, response);
-        try {
-            AbstractESPHomeThingAction thingAction = DynamicThingActionsGenerator.generateDynamicThingAction(response,
-                    thingActionClassLoader);
-            thingAction.setListEntitiesServicesResponse(response);
-            thingAction.setThingHandler(this);
-            thingActionServiceRegistrations
-                    .add(bundleContext.registerService(ThingActions.class, thingAction, new Hashtable<>()));
-        } catch (Exception e) {
-            logger.warn("[{}] Error generating dynamic actions from device: {}", logPrefix, e.getMessage(), e);
+        deviceActions.add(response);
+    }
+
+    /**
+     * Registers a single Thing actions instance with the firmware upgrade action and all device actions, see
+     * {@link ESPHomeThingActions}.
+     */
+    private void registerThingActions() {
+        ESPHomeThingActions thingActions = new ESPHomeThingActions(this);
+        ClassLoader classLoader = thingActionClassLoader;
+        if (!deviceActions.isEmpty() && classLoader != null) {
+            try {
+                thingActions = DynamicThingActionsGenerator.generateThingActions(List.copyOf(deviceActions), this,
+                        classLoader);
+            } catch (Exception e) {
+                logger.warn("[{}] Error generating dynamic actions from device: {}", logPrefix, e.getMessage(), e);
+            }
         }
+        thingActionServiceRegistrations
+                .add(bundleContext.registerService(ThingActions.class, thingActions, new Hashtable<>()));
     }
 
     private void onBluetoothMessage(GeneratedMessage message) {
@@ -1132,6 +1142,7 @@ public class ESPHomeHandler extends BaseThingHandler
 
         // Clean up old actions
         clearThingActions();
+        deviceActions.clear();
         audioManager.clearEntities();
         // Create a new classloader for the ThingActions generated from this device, to allow for proper
         // unloading of old classes when the device reappears with different actions after a reconnect

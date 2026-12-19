@@ -1,15 +1,14 @@
 package no.seime.openhab.binding.esphome.internal.handler.action;
 
-import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 import org.openhab.core.automation.annotation.ActionInput;
 import org.openhab.core.automation.annotation.RuleAction;
-import org.openhab.core.thing.binding.ThingActions;
 import org.openhab.core.thing.binding.ThingActionsScope;
-import org.osgi.service.component.annotations.Component;
-import org.osgi.service.component.annotations.ServiceScope;
 
 import com.google.common.base.CaseFormat;
 
@@ -19,54 +18,67 @@ import io.esphome.api.ServiceArgType;
 import net.bytebuddy.ByteBuddy;
 import net.bytebuddy.description.annotation.AnnotationDescription;
 import net.bytebuddy.description.method.MethodDescription;
-import net.bytebuddy.description.type.TypeDescription;
 import net.bytebuddy.dynamic.DynamicType;
 import net.bytebuddy.dynamic.loading.ClassLoadingStrategy;
 import net.bytebuddy.dynamic.scaffold.InstrumentedType;
 import net.bytebuddy.implementation.Implementation;
+import net.bytebuddy.implementation.SuperMethodCall;
+import net.bytebuddy.implementation.attribute.MethodAttributeAppender;
 import net.bytebuddy.implementation.bytecode.ByteCodeAppender;
 import net.bytebuddy.jar.asm.MethodVisitor;
 import net.bytebuddy.jar.asm.Opcodes;
+import net.bytebuddy.matcher.ElementMatchers;
+import no.seime.openhab.binding.esphome.internal.handler.ESPHomeHandler;
 
 /**
- * Generates dynamic ThingActions for ESPHome devices based on provided ListEntitiesServicesResponse.
+ * Generates the Thing actions of an ESPHome device: a subclass of {@link ESPHomeThingActions} with one method per
+ * user-defined device action (api.actions).
+ * <p>
+ * openHAB only looks at the methods declared by the actions class itself and does not inherit
+ * {@link ThingActionsScope}, so the generated class carries the scope annotation and redeclares the inherited
+ * firmware upgrade action.
  */
 public class DynamicThingActionsGenerator {
 
-    public static AbstractESPHomeThingAction generateDynamicThingAction(ListEntitiesServicesResponse rsp,
-            ClassLoader thingActionClassLoader)
-            throws NoSuchMethodException, InvocationTargetException, IllegalAccessException, InstantiationException {
+    static final String GENERATED_CLASS_NAME = "no.seime.openhab.binding.esphome.internal.handler.action.GeneratedESPHomeThingActions";
 
-        String methodName = CaseFormat.LOWER_UNDERSCORE.to(CaseFormat.LOWER_CAMEL, rsp.getName());
-        String classNameAsString = CaseFormat.LOWER_UNDERSCORE.to(CaseFormat.UPPER_CAMEL, rsp.getName());
-        String label = CaseFormat.LOWER_UNDERSCORE.to(CaseFormat.UPPER_CAMEL, rsp.getName().replace("_", " "));
-        String description = String.format("Executes the api.actions.'%s' action on the device", rsp.getName());
+    private static final String FIRMWARE_UPGRADE_METHOD = "upgradeFirmware";
 
-        // Define ThingAction implementation class
-        AnnotationDescription componentAnnotation = AnnotationDescription.Builder.ofType(Component.class)
-                .define("scope", ServiceScope.PROTOTYPE)
-                .defineTypeArray("service", TypeDescription.ForLoadedType.of(ThingActions.class)).build();
+    public static ESPHomeThingActions generateThingActions(List<ListEntitiesServicesResponse> deviceActions,
+            ESPHomeHandler handler, ClassLoader thingActionClassLoader) throws ReflectiveOperationException {
 
-        AnnotationDescription thingScopeAction = AnnotationDescription.Builder.ofType(ThingActionsScope.class)
-                .define("name", scopeName(rsp.getName())).build();
+        AnnotationDescription scope = AnnotationDescription.Builder.ofType(ThingActionsScope.class)
+                .define("name", ESPHomeThingActions.SCOPE).build();
 
-        String className = String.format("no.seime.openhab.binding.esphome.internal.handler.action.%s",
-                classNameAsString);
+        DynamicType.Builder<ESPHomeThingActions> builder = new ByteBuddy().subclass(ESPHomeThingActions.class)
+                .name(GENERATED_CLASS_NAME).annotateType(scope).method(ElementMatchers.named(FIRMWARE_UPGRADE_METHOD))
+                .intercept(SuperMethodCall.INSTANCE)
+                .attribute(MethodAttributeAppender.ForInstrumentedMethod.INCLUDING_RECEIVER);
 
-        DynamicType.Builder<AbstractESPHomeThingAction> thingActionType = new ByteBuddy()
-                .subclass(AbstractESPHomeThingAction.class).name(className).annotateType(componentAnnotation)
-                .annotateType(thingScopeAction);
+        Set<String> usedMethodNames = reservedMethodNames();
+        for (ListEntitiesServicesResponse action : deviceActions) {
+            String methodName = uniqueMethodName(action.getName(), usedMethodNames);
+            builder = defineActionMethod(builder, action, methodName);
+        }
 
-        // Define rule action method
+        ESPHomeThingActions instance = builder.make()
+                .load(thingActionClassLoader, ClassLoadingStrategy.Default.INJECTION).getLoaded()
+                .getDeclaredConstructor(ESPHomeHandler.class).newInstance(handler);
+        instance.setDeviceActions(deviceActions);
+        return instance;
+    }
+
+    private static DynamicType.Builder<ESPHomeThingActions> defineActionMethod(
+            DynamicType.Builder<ESPHomeThingActions> builder, ListEntitiesServicesResponse action, String methodName) {
+        String label = CaseFormat.LOWER_UNDERSCORE.to(CaseFormat.UPPER_CAMEL, action.getName().replace("_", " "));
+        String description = String.format("Executes the api.actions.'%s' action on the device", action.getName());
         AnnotationDescription ruleAction = AnnotationDescription.Builder.ofType(RuleAction.class).define("label", label)
                 .define("description", description).build();
 
-        DynamicType.Builder.MethodDefinition.ParameterDefinition<AbstractESPHomeThingAction> methodBuilder = thingActionType
+        DynamicType.Builder.MethodDefinition.ParameterDefinition<ESPHomeThingActions> methodBuilder = builder
                 .defineMethod(methodName, void.class, Modifier.PUBLIC);
 
-        for (ListEntitiesServicesArgument arg : rsp.getArgsList()) {
-            Class<?> paramType = mapServiceArgumentTypeToJavaType(arg.getType());
-
+        for (ListEntitiesServicesArgument arg : action.getArgsList()) {
             AnnotationDescription inputAnnotation = AnnotationDescription.Builder.ofType(ActionInput.class)
                     .define("name", arg.getName()).define("label", arg.getName())
                     .define("description",
@@ -74,29 +86,43 @@ public class DynamicThingActionsGenerator {
                                     + (isArrayType(arg.getType()) ? " (array, separate values with comma)" : ""))
                     .build();
 
-            methodBuilder = methodBuilder.withParameter(paramType, arg.getName()).annotateParameter(inputAnnotation);
+            methodBuilder = methodBuilder.withParameter(mapServiceArgumentTypeToJavaType(arg.getType()), arg.getName())
+                    .annotateParameter(inputAnnotation);
         }
 
-        thingActionType = methodBuilder.intercept(new ParameterMapImplementation(rsp.getArgsList()))
+        return methodBuilder.intercept(new ParameterMapImplementation(action.getName(), action.getArgsList()))
                 .annotateMethod(ruleAction);
-
-        Class<? extends AbstractESPHomeThingAction> dynamicClass = thingActionType.make()
-                .load(thingActionClassLoader, ClassLoadingStrategy.Default.INJECTION).getLoaded();
-
-        Object instance = dynamicClass.getDeclaredConstructor().newInstance();
-
-        return (AbstractESPHomeThingAction) instance;
     }
 
     /**
-     * openHAB's REST route for executing thing actions only accepts letters, digits and '-' in the scope, so the
-     * underscores in ESPHome action names must be replaced; otherwise the action cannot be run from MainUI.
-     * openHAB keeps only one actions instance per scope and Thing, so a device action that would get the scope of a
-     * built-in action (e.g. a device action named {@code firmware_upgrade}) gets a "-device" suffix instead.
+     * Names a generated method must not use: those of the firmware upgrade action and of the inherited methods, which
+     * a generated method would otherwise override.
      */
-    static String scopeName(String actionName) {
-        String scope = "esphome-" + actionName.replace('_', '-');
-        return FirmwareUpgradeAction.SCOPE.equals(scope) ? scope + "-device" : scope;
+    private static Set<String> reservedMethodNames() {
+        Set<String> names = new HashSet<>();
+        for (Class<?> c = ESPHomeThingActions.class; c != null; c = c.getSuperclass()) {
+            for (Method m : c.getDeclaredMethods()) {
+                names.add(m.getName());
+            }
+        }
+        for (Method m : ESPHomeThingActions.class.getMethods()) {
+            names.add(m.getName());
+        }
+        return names;
+    }
+
+    /**
+     * The device action name in lowerCamelCase, with a "Device" suffix if that name is already taken, e.g. by the
+     * firmware upgrade action for a device action named {@code upgrade_firmware}.
+     */
+    static String uniqueMethodName(String actionName, Set<String> usedMethodNames) {
+        String base = CaseFormat.LOWER_UNDERSCORE.to(CaseFormat.LOWER_CAMEL, actionName);
+        String name = base;
+        for (int i = 1; usedMethodNames.contains(name); i++) {
+            name = base + "Device" + (i == 1 ? "" : String.valueOf(i));
+        }
+        usedMethodNames.add(name);
+        return name;
     }
 
     private static boolean isArrayType(ServiceArgType type) {
@@ -114,7 +140,7 @@ public class DynamicThingActionsGenerator {
         return argType.toString().substring(toRemove.length() + 1);
     }
 
-    private static Class<?> mapServiceArgumentTypeToJavaType(io.esphome.api.ServiceArgType type) {
+    private static Class<?> mapServiceArgumentTypeToJavaType(ServiceArgType type) {
         switch (type) {
             case SERVICE_ARG_TYPE_BOOL:
                 return Boolean.class;
@@ -136,9 +162,12 @@ public class DynamicThingActionsGenerator {
      * Custom ByteBuddy implementation that generates bytecode to:
      * 1. Create a HashMap
      * 2. Put all method parameters into the map with their names as keys
-     * 3. Call this.executeAction(map)
+     * 3. Call this.executeAction(actionName, map)
+     * <p>
+     * All parameters are reference types (see {@link #mapServiceArgumentTypeToJavaType}), so each takes one slot.
      */
-    private record ParameterMapImplementation(List<ListEntitiesServicesArgument> arguments) implements Implementation {
+    private record ParameterMapImplementation(String actionName,
+            List<ListEntitiesServicesArgument> arguments) implements Implementation {
 
         @Override
         public InstrumentedType prepare(InstrumentedType instrumentedType) {
@@ -152,95 +181,37 @@ public class DynamicThingActionsGenerator {
                 public Size apply(MethodVisitor methodVisitor, Context implementationContext,
                         MethodDescription instrumentedMethod) {
 
-                    // Create new HashMap
+                    // Create new HashMap and store it in the local variable after 'this' and all parameters
                     methodVisitor.visitTypeInsn(Opcodes.NEW, "java/util/HashMap");
                     methodVisitor.visitInsn(Opcodes.DUP);
                     methodVisitor.visitMethodInsn(Opcodes.INVOKESPECIAL, "java/util/HashMap", "<init>", "()V", false);
-
-                    // Store the map in a local variable (slot after 'this' and all parameters)
-                    int mapSlot = 1; // Start after 'this' (slot 0)
-                    for (ListEntitiesServicesArgument arg : arguments) {
-                        Class<?> paramType = mapServiceArgumentTypeToJavaType(arg.getType());
-                        mapSlot += (paramType == long.class || paramType == double.class) ? 2 : 1;
-                    }
+                    int mapSlot = 1 + arguments.size();
                     methodVisitor.visitVarInsn(Opcodes.ASTORE, mapSlot);
 
                     // For each parameter, add it to the map
-                    int paramSlot = 1; // Start at 1 (0 is 'this')
+                    int paramSlot = 1; // 0 is 'this'
                     for (ListEntitiesServicesArgument arg : arguments) {
-                        Class<?> paramType = mapServiceArgumentTypeToJavaType(arg.getType());
-
-                        // Load map reference
                         methodVisitor.visitVarInsn(Opcodes.ALOAD, mapSlot);
-
-                        // Load parameter name as String
                         methodVisitor.visitLdcInsn(arg.getName());
-
-                        // Load parameter value and box if primitive
-                        loadAndBoxParameter(methodVisitor, paramType, paramSlot);
-
-                        // Call map.put(key, value)
+                        methodVisitor.visitVarInsn(Opcodes.ALOAD, paramSlot++);
                         methodVisitor.visitMethodInsn(Opcodes.INVOKEINTERFACE, "java/util/Map", "put",
                                 "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", true);
                         methodVisitor.visitInsn(Opcodes.POP); // Discard return value
-
-                        // Move to next parameter slot
-                        paramSlot += (paramType == long.class || paramType == double.class) ? 2 : 1;
                     }
 
-                    // Load 'this' reference
+                    // Call this.executeAction(actionName, map)
                     methodVisitor.visitVarInsn(Opcodes.ALOAD, 0);
-
-                    // Load the map
+                    methodVisitor.visitLdcInsn(actionName);
                     methodVisitor.visitVarInsn(Opcodes.ALOAD, mapSlot);
-
-                    // Call this.executeAction(map)
                     methodVisitor.visitMethodInsn(Opcodes.INVOKEVIRTUAL,
                             implementationTarget.getInstrumentedType().getInternalName(), "executeAction",
-                            "(Ljava/util/Map;)V", false);
+                            "(Ljava/lang/String;Ljava/util/Map;)V", false);
 
-                    // Return void
                     methodVisitor.visitInsn(Opcodes.RETURN);
 
-                    // Calculate stack and local variable sizes
                     return new Size(4, mapSlot + 1); // Max stack size, max locals
                 }
-
-                private void loadAndBoxParameter(MethodVisitor mv, Class<?> paramType, int slot) {
-                    if (paramType == Boolean.class) {
-                        mv.visitVarInsn(Opcodes.ALOAD, slot);
-                    } else if (paramType == Integer.class) {
-                        mv.visitVarInsn(Opcodes.ALOAD, slot);
-                    } else if (paramType == Float.class) {
-                        mv.visitVarInsn(Opcodes.ALOAD, slot);
-                    } else if (paramType == Long.class) {
-                        mv.visitVarInsn(Opcodes.ALOAD, slot);
-                    } else if (paramType == Double.class) {
-                        mv.visitVarInsn(Opcodes.ALOAD, slot);
-                    } else {
-                        // Reference type (String, etc.)
-                        mv.visitVarInsn(Opcodes.ALOAD, slot);
-                    }
-                }
             };
-        }
-
-        private static Class<?> mapServiceArgumentTypeToJavaType(ServiceArgType type) {
-            switch (type) {
-                case SERVICE_ARG_TYPE_BOOL:
-                    return Boolean.class;
-                case SERVICE_ARG_TYPE_INT:
-                    return Integer.class;
-                case SERVICE_ARG_TYPE_FLOAT:
-                    return Float.class;
-                case SERVICE_ARG_TYPE_STRING:
-                case SERVICE_ARG_TYPE_INT_ARRAY:
-                case SERVICE_ARG_TYPE_BOOL_ARRAY:
-                case SERVICE_ARG_TYPE_STRING_ARRAY:
-                case SERVICE_ARG_TYPE_FLOAT_ARRAY:
-                default:
-                    return String.class;
-            }
         }
     }
 }

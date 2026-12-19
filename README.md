@@ -703,20 +703,20 @@ For Python Scripting, use [
 ### Calling device actions
 
 [User-defined actions](https://esphome.io/components/api/#api-actions) on the device are exposed as `Thing` actions
-and can be executed from rules. They can also be executed from the Thing's Actions page in MainUI on openHAB 5.3 or
-newer; older openHAB versions only accept action scopes with at most one hyphen there, so use a rule instead.
-The action scope is `esphome-` followed by the action name with underscores replaced by hyphens, and the method name is
-the action name in lowerCamelCase. A device action named `firmware_upgrade` gets the scope
-`esphome-firmware-upgrade-device`, because `esphome-firmware-upgrade` is used by the binding's own firmware upgrade
-action. For example, an action named `reset_filter_pressure_alert` becomes:
+and can be executed from the Thing's Actions page in MainUI or from rules.
+All actions of a device, including the [firmware upgrade](#firmware-upgrade-support), are in the scope `esphome`, and
+each device action is a method named after the action in lowerCamelCase. If that name is already taken, for example
+by a device action named `upgrade_firmware`, `Device` is appended (`upgradeFirmwareDevice`).
+For example, an action named `reset_filter_pressure_alert` is called like this:
 
 ```java
-val actions = getActions("esphome-reset-filter-pressure-alert", "esphome:device:mydevice")
+val actions = getActions("esphome", "esphome:device:mydevice")
 actions.resetFilterPressureAlert()
+actions.upgradeFirmware()
 ```
 
-> Note: Earlier versions kept the underscores in the scope (`esphome-reset_filter_pressure_alert`). That prevented the
-> actions from being executed in MainUI, so rules using the old scope must be updated.
+> Note: Earlier versions used a separate scope for each action (`esphome-reset_filter_pressure_alert`,
+> `esphome-firmware-upgrade`). Most of these could not be executed from MainUI, and rules using them must be updated.
 
 ## Firmware upgrade support
 
