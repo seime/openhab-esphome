@@ -700,6 +700,25 @@ For JRuby, use the [
 For Python Scripting, use [
 `GenericEventTrigger`](https://www.openhab.org/addons/automation/pythonscripting/#module-openhab-triggers).
 
+### Calling device actions
+
+[User-defined actions](https://esphome.io/components/api/#api-actions) on the device are exposed as `Thing` actions
+and can be executed from rules, from the REST API, or from the Thing's Actions page in MainUI (openHAB 4.3 and newer;
+openHAB 4.2 has no such page).
+All actions of a device, including the [firmware upgrade](#firmware-upgrade-support), are in the scope `esphome`, and
+each device action is a method named after the action in lowerCamelCase. If that name is already taken, for example
+by a device action named `upgrade_firmware`, `Device` is appended (`upgradeFirmwareDevice`).
+For example, an action named `reset_filter_pressure_alert` is called like this:
+
+```java
+val actions = getActions("esphome", "esphome:device:mydevice")
+actions.resetFilterPressureAlert()
+actions.upgradeFirmware()
+```
+
+> Note: Earlier versions used a separate scope for each action (`esphome-reset_filter_pressure_alert`,
+> `esphome-firmware-upgrade`). Most of these could not be executed from MainUI, and rules using them must be updated.
+
 ## Firmware upgrade support
 
 The binding can now trigger firmware updates via a `Thing` action.

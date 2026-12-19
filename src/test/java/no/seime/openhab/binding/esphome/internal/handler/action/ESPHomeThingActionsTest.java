@@ -16,14 +16,12 @@ import io.esphome.api.ListEntitiesServicesResponse;
 import io.esphome.api.ServiceArgType;
 import no.seime.openhab.binding.esphome.internal.handler.ESPHomeHandler;
 
-public class AbstractESPHomeThingActionTest {
-
-    private class TestAction extends AbstractESPHomeThingAction {
-    }
+public class ESPHomeThingActionsTest {
 
     @Test
     public void test() {
-        TestAction action = new TestAction();
+        ESPHomeHandler handler = Mockito.mock(ESPHomeHandler.class);
+        ESPHomeThingActions action = new ESPHomeThingActions(handler);
         ListEntitiesServicesResponse.Builder actionBuilder = ListEntitiesServicesResponse.newBuilder().setKey(1)
                 .setName("test_action");
         actionBuilder.addArgs(ListEntitiesServicesArgument.newBuilder().setName("bool_param")
@@ -43,23 +41,20 @@ public class AbstractESPHomeThingActionTest {
         actionBuilder.addArgs(ListEntitiesServicesArgument.newBuilder().setName("string_array_param")
                 .setTypeValue(ServiceArgType.SERVICE_ARG_TYPE_STRING_ARRAY_VALUE).build());
 
-        action.setListEntitiesServicesResponse(actionBuilder.build());
-
-        ESPHomeHandler handler = Mockito.mock(ESPHomeHandler.class);
-        action.setThingHandler(handler);
+        action.setDeviceActions(List.of(actionBuilder.build()));
         ArgumentCaptor<ExecuteServiceRequest> requestCaptor = ArgumentCaptor.forClass(ExecuteServiceRequest.class);
 
         Map<String, Object> parameters = new java.util.HashMap<>();
         parameters.put("bool_param", true);
         parameters.put("int_param", 2);
-        parameters.put("float_param", 3.5);
+        parameters.put("float_param", 3.5f); // generated action methods declare Float
         parameters.put("string_param", "string");
         parameters.put("bool_array_param", "true,false");
         parameters.put("int_array_param", "2,3");
         parameters.put("float_array_param", "3.5,4.5");
         parameters.put("string_array_param", "string1,string2");
 
-        action.executeAction(parameters);
+        action.executeAction("test_action", parameters);
 
         Mockito.verify(handler).executeAPIAction(requestCaptor.capture());
 
