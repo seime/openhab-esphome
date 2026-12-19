@@ -342,13 +342,11 @@ public class DeviceAudioManager {
             retryVoiceDialog(String.valueOf(e.getMessage()));
             return false;
         }
-        synchronized (voiceDialogLock) {
-            // openHAB already stopped it
-            if (stopped.get()) {
-                return false;
-            }
-            source.setDialogTrigger(trigger);
+        // openHAB already stopped it
+        if (stopped.get()) {
+            return false;
         }
+        source.setDialogTrigger(trigger);
         voiceDialogLocationItem = locationItem;
         audioSinks.values().forEach(s -> s.setVoiceAssistant(s == sink ? source : null));
         logger.debug("[{}] Voice dialog started for {} and {} in location {}", handler.getLogPrefix(), source.getId(),
@@ -375,10 +373,10 @@ public class DeviceAudioManager {
      * Called when openHAB stops the dialog.
      */
     private void onVoiceDialogStopped(ESPHomeVoiceAssistantAudioSource source, AtomicBoolean stopped) {
-        synchronized (voiceDialogLock) {
-            stopped.set(true);
-            source.setDialogTrigger(null);
-        }
+        // Set the flag before clearing the trigger. A start in progress holds the connection lock, so it either sees
+        // the flag or sets its trigger before this clears it.
+        stopped.set(true);
+        source.setDialogTrigger(null);
         logger.debug("[{}] Voice dialog stopped by openHAB, restarting", handler.getLogPrefix());
         scheduleVoiceDialogRestart();
     }
