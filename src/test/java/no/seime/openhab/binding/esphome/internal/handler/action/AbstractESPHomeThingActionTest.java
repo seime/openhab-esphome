@@ -52,7 +52,7 @@ public class AbstractESPHomeThingActionTest {
         Map<String, Object> parameters = new java.util.HashMap<>();
         parameters.put("bool_param", true);
         parameters.put("int_param", 2);
-        parameters.put("float_param", 3.5);
+        parameters.put("float_param", 3.5f); // generated action methods declare Float
         parameters.put("string_param", "string");
         parameters.put("bool_array_param", "true,false");
         parameters.put("int_array_param", "2,3");

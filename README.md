@@ -700,6 +700,21 @@ For JRuby, use the [
 For Python Scripting, use [
 `GenericEventTrigger`](https://www.openhab.org/addons/automation/pythonscripting/#module-openhab-triggers).
 
+### Calling device actions
+
+[User-defined actions](https://esphome.io/components/api/#api-actions) on the device are exposed as `Thing` actions
+and can be executed from the Thing's Actions page in MainUI or from rules.
+The action scope is `esphome-` followed by the action name with underscores replaced by hyphens, and the method name is
+the action name in lowerCamelCase. For example, an action named `reset_filter_pressure_alert` becomes:
+
+```java
+val actions = getActions("esphome-reset-filter-pressure-alert", "esphome:device:mydevice")
+actions.resetFilterPressureAlert()
+```
+
+> Note: Earlier versions kept the underscores in the scope (`esphome-reset_filter_pressure_alert`). That prevented the
+> actions from being executed in MainUI, so rules using the old scope must be updated.
+
 ## Firmware upgrade support
 
 The binding can now trigger firmware updates via a `Thing` action.

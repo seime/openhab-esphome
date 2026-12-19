@@ -48,7 +48,7 @@ public class DynamicThingActionsGenerator {
                 .defineTypeArray("service", TypeDescription.ForLoadedType.of(ThingActions.class)).build();
 
         AnnotationDescription thingScopeAction = AnnotationDescription.Builder.ofType(ThingActionsScope.class)
-                .define("name", "esphome-" + rsp.getName()).build();
+                .define("name", scopeName(rsp.getName())).build();
 
         String className = String.format("no.seime.openhab.binding.esphome.internal.handler.action.%s",
                 classNameAsString);
@@ -86,6 +86,14 @@ public class DynamicThingActionsGenerator {
         Object instance = dynamicClass.getDeclaredConstructor().newInstance();
 
         return (AbstractESPHomeThingAction) instance;
+    }
+
+    /**
+     * openHAB's REST route for executing thing actions only accepts letters, digits and '-' in the scope, so the
+     * underscores in ESPHome action names must be replaced; otherwise the action cannot be run from MainUI.
+     */
+    static String scopeName(String actionName) {
+        return "esphome-" + actionName.replace('_', '-');
     }
 
     private static boolean isArrayType(ServiceArgType type) {

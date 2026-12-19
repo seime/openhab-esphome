@@ -53,8 +53,8 @@ public abstract class AbstractESPHomeThingAction implements ThingActions {
             ExecuteServiceArgument.Builder argument) {
         if (parameterValue != null) {
             switch (arg.getType()) {
-                case SERVICE_ARG_TYPE_INT -> argument.setInt((Integer) parameterValue);
-                case SERVICE_ARG_TYPE_FLOAT -> argument.setFloat(((Double) parameterValue).floatValue());
+                case SERVICE_ARG_TYPE_INT -> argument.setInt(((Number) parameterValue).intValue());
+                case SERVICE_ARG_TYPE_FLOAT -> argument.setFloat(((Number) parameterValue).floatValue());
                 case SERVICE_ARG_TYPE_BOOL -> argument.setBool((Boolean) parameterValue);
                 case SERVICE_ARG_TYPE_STRING -> argument.setString((String) parameterValue);
                 case SERVICE_ARG_TYPE_INT_ARRAY -> argument.addAllIntArray(
