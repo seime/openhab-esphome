@@ -262,6 +262,12 @@ class EncryptedFrameHelperTest {
     }
 
     @Test
+    void sendOnClosedConnectionFails() {
+        assertThrows(ProtocolAPIError.class, () -> helper.send(PingRequest.getDefaultInstance()));
+        verify(listener).onEndOfStream(anyString());
+    }
+
+    @Test
     void validatesEncryptionKey() {
         assertTrue(EncryptedFrameHelper.isValidEncryptionKey(Base64.getEncoder().encodeToString(new byte[32])));
         assertFalse(EncryptedFrameHelper.isValidEncryptionKey(Base64.getEncoder().encodeToString(new byte[16])));
@@ -274,6 +280,7 @@ class EncryptedFrameHelperTest {
         EncryptedFrameHelper handshaking = new EncryptedFrameHelper(mock(ConnectionSelector.class), listener,
                 Base64.getEncoder().encodeToString(new byte[32]), null, "test",
                 new KeySequentialExecutor(Runnable::run));
+        setField(handshaking, "connection", mock(ESPHomeConnection.class));
         handshaking.onConnected();
         handshaking.processReceivedData(
                 writeMode(rawFrame(new byte[] { EncryptedFrameHelper.PROTOCOL_ENCRYPTED, 'd', 0 })));

@@ -980,7 +980,8 @@ public class ESPHomeHandler extends BaseThingHandler
         try {
             sendMessage(message);
         } catch (ProtocolAPIError e) {
-            logger.warn("[{}] Could not send bluetooth command {}: {}", logPrefix, message, e.getMessage());
+            logger.warn("[{}] Could not send bluetooth command {}: {}", logPrefix, message.getClass().getSimpleName(),
+                    e.getMessage());
         }
     }
 

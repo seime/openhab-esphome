@@ -45,8 +45,7 @@ public class ESPHomeConnection {
     public synchronized void send(ByteBuffer buffer) throws ProtocolAPIError {
         SocketChannel channel = socketChannel;
         if (channel == null) {
-            logger.warn("[{}] Attempted to send data on a closed connection", logPrefix);
-            return;
+            throw new ProtocolAPIError(String.format("[%s] Connection is closed", logPrefix));
         }
         try {
             // The channel is non-blocking: write returns 0 while the socket send buffer is full
