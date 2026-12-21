@@ -43,6 +43,7 @@ import io.esphome.api.VoiceAssistantEventResponse;
 import io.esphome.api.VoiceAssistantRequest;
 import io.esphome.api.VoiceAssistantRequestFlag;
 import io.esphome.api.VoiceAssistantResponse;
+import io.esphome.api.VoiceAssistantSubscribeFlag;
 import no.seime.openhab.binding.esphome.internal.comm.ProtocolAPIError;
 import no.seime.openhab.binding.esphome.internal.handler.ESPHomeHandler;
 
@@ -61,6 +62,9 @@ public class ESPHomeVoiceAssistantAudioSource implements AudioSource {
     // must hold more audio than the stall timeout
     private static final int PIPE_SIZE = 128 * 1024;
     private static final long DEFAULT_READER_STALL_MS = 2000;
+    // Home Assistant sends API audio as 1 << 2, and LibreEcho closes the connection without it, so send both
+    private static final int SUBSCRIBE_API_AUDIO = VoiceAssistantSubscribeFlag.VOICE_ASSISTANT_SUBSCRIBE_API_AUDIO_VALUE
+            | 1 << 2;
     static final long REPLY_TIMEOUT_SECONDS = 60;
     // while its microphone stops after STT_VAD_END, the device ignores RUN_END and may leave the microphone on
     static final long MICROPHONE_STOP_MS = 1000;
@@ -733,7 +737,7 @@ public class ESPHomeVoiceAssistantAudioSource implements AudioSource {
         }
         if (!subscribed) {
             handler.sendMessage(SubscribeVoiceAssistantRequest.newBuilder().setSubscribe(true)
-                    .setFlags(1 /* VOICE_ASSISTANT_SUBSCRIBE_API_AUDIO */).build());
+                    .setFlags(SUBSCRIBE_API_AUDIO).build());
             subscribed = true;
         }
     }
