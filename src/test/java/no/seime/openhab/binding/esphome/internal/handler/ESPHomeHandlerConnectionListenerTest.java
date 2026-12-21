@@ -3,14 +3,24 @@ package no.seime.openhab.binding.esphome.internal.handler;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+import java.time.Duration;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+
 import org.junit.jupiter.api.Test;
+
+import com.google.protobuf.ByteString;
 
 import io.esphome.api.HomeassistantActionRequest;
 import io.esphome.api.PingRequest;
 import io.esphome.api.PingResponse;
+import io.esphome.api.SerialProxyDataReceived;
+import io.esphome.api.SerialProxyWriteRequest;
 import io.esphome.api.SubscribeHomeAssistantStateResponse;
 import no.seime.openhab.binding.esphome.internal.*;
 import no.seime.openhab.binding.esphome.internal.comm.CommunicationError;
+import no.seime.openhab.binding.esphome.internal.comm.ConnectionClosedError;
+import no.seime.openhab.binding.esphome.internal.comm.ProtocolAPIError;
 
 class ESPHomeHandlerConnectionListenerTest extends AbstractESPHomeHandlerTest {
 
@@ -39,6 +49,44 @@ class ESPHomeHandlerConnectionListenerTest extends AbstractESPHomeHandlerTest {
                 new Class<?>[] { long.class }, getField("connectionGeneration"));
         current.onPacket(PingRequest.getDefaultInstance());
         verify(frameHelper).send(PingResponse.getDefaultInstance());
+    }
+
+    @Test
+    void sendsWhileAPacketIsBeingHandled() throws Exception {
+        setConnected();
+        CountDownLatch handling = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            handling.countDown();
+            release.await();
+            return null;
+        }).when(serialPortProvider).handleData(any(), any());
+        Thread packetThread = new Thread(() -> handler.onPacket(SerialProxyDataReceived.getDefaultInstance()));
+        packetThread.setDaemon(true);
+        packetThread.start();
+        SerialProxyWriteRequest write = SerialProxyWriteRequest.newBuilder().setInstance(0)
+                .setData(ByteString.copyFromUtf8("AT\r")).build();
+        try {
+            assertTrue(handling.await(5, TimeUnit.SECONDS));
+            assertTimeoutPreemptively(Duration.ofSeconds(5), () -> handler.sendMessage(write));
+        } finally {
+            release.countDown();
+            packetThread.join(5000);
+        }
+        assertFalse(packetThread.isAlive());
+        verify(frameHelper).send(write);
+    }
+
+    @Test
+    void sendOnHelperClosedByARacingDisconnectReportsNotConnected() throws Exception {
+        setConnected();
+        doThrow(new ConnectionClosedError("Connection is closed")).when(frameHelper).send(any());
+
+        ProtocolAPIError e = assertThrows(ProtocolAPIError.class,
+                () -> handler.sendMessage(PingRequest.getDefaultInstance()));
+
+        assertFalse(e instanceof ConnectionClosedError);
+        assertTrue(e.getMessage().contains("Device is not connected"), e.getMessage());
     }
 
     @Test

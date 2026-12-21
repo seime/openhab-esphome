@@ -83,7 +83,7 @@ public class ESPHomeHandler extends BaseThingHandler
     private final Logger deviceLogger = LoggerFactory.getLogger(DEVICE_LOGGER_NAME);
 
     private final @Nullable ManagedThingProvider managedThingProvider;
-    private boolean provisioningConnection;
+    private volatile boolean provisioningConnection;
     private boolean provisioningKeyPending;
     // The bootstrap session sends the binding default key instead of a generated key saved to the Thing
     private boolean provisioningBindingKey;
@@ -112,7 +112,7 @@ public class ESPHomeHandler extends BaseThingHandler
     private final ConnectionTargetResolver connectionTargetResolver;
     private final ESPHomeSerialPortProvider serialPortProvider;
     private @Nullable ESPHomeConfiguration config;
-    private @Nullable EncryptedFrameHelper frameHelper;
+    private volatile @Nullable EncryptedFrameHelper frameHelper;
     @Nullable
     private ScheduledFuture<?> pingWatchdogFuture;
     @Nullable
@@ -123,7 +123,7 @@ public class ESPHomeHandler extends BaseThingHandler
     @Nullable
     private ScheduledFuture<?> connectFuture;
     private final Object connectionStateLock = new Object();
-    private ConnectionState connectionState = ConnectionState.UNINITIALIZED;
+    private volatile ConnectionState connectionState = ConnectionState.UNINITIALIZED;
     private boolean disposed = false;
     private boolean interrogated;
     // Compilation time of the firmware the current channels, channel types and thing actions were created from
@@ -484,16 +484,20 @@ public class ESPHomeHandler extends BaseThingHandler
     }
 
     public void sendMessage(GeneratedMessage message) throws ProtocolAPIError {
-        synchronized (connectionStateLock) {
-            if (provisioningConnection) {
-                throw new ProtocolAPIError("Device adoption is in progress; commands require the saved encryption key");
-            }
-            EncryptedFrameHelper helper = frameHelper;
-            if (helper != null) {
-                helper.send(message);
-            } else {
-                throw new ProtocolAPIError(String.format("[%s] Device is not connected", logPrefix));
-            }
+        // Read the helper before the state. connect() changes the state before it sets a new helper, so this never
+        // sends on a new helper that isn't connected yet.
+        EncryptedFrameHelper helper = frameHelper;
+        if (provisioningConnection) {
+            throw new ProtocolAPIError("Device adoption is in progress; commands require the saved encryption key");
+        }
+        if (helper == null || connectionState != ConnectionState.CONNECTED) {
+            throw new ProtocolAPIError(String.format("[%s] Device is not connected", logPrefix));
+        }
+        try {
+            helper.send(message);
+        } catch (ConnectionClosedError e) {
+            // A disconnect closed this helper after the checks above, possibly with a reconnect already done
+            throw new ProtocolAPIError(String.format("[%s] Device is not connected", logPrefix), e);
         }
     }
 
@@ -995,16 +999,11 @@ public class ESPHomeHandler extends BaseThingHandler
     }
 
     public void sendBluetoothCommand(GeneratedMessage message) {
-        synchronized (connectionStateLock) {
-            try {
-                if (connectionState == ConnectionState.CONNECTED && !provisioningConnection) {
-                    frameHelper.send(message);
-                } else {
-                    logger.warn("[{}] Not connected, ignoring bluetooth command {}", logPrefix, message);
-                }
-            } catch (ProtocolAPIError e) {
-                logger.error("[{}] Error sending bluetooth command", logPrefix, e);
-            }
+        try {
+            sendMessage(message);
+        } catch (ProtocolAPIError e) {
+            logger.warn("[{}] Could not send bluetooth command {}: {}", logPrefix, message.getClass().getSimpleName(),
+                    e.getMessage());
         }
     }
 
@@ -1443,15 +1442,16 @@ public class ESPHomeHandler extends BaseThingHandler
     }
 
     /**
-     * Serial proxy lifecycle and writes share the connection lock so disconnect cannot race a subscription.
+     * Serial port open, close and modem pin changes use the connection lock, so they can't overlap a disconnect or an
+     * incoming packet.
      */
     public Object getSerialProxyLock() {
         return connectionStateLock;
     }
 
     /**
-     * The voice assistant source sends messages while holding its lock, and packets reach it under the connection
-     * lock. Sharing one lock keeps the two from deadlocking.
+     * The voice assistant source uses the connection lock, so its state can't change while a packet or disconnect is
+     * being handled.
      */
     public Object getAudioLock() {
         return connectionStateLock;

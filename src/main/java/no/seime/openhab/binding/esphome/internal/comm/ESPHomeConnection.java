@@ -15,6 +15,7 @@ package no.seime.openhab.binding.esphome.internal.comm;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.ByteBuffer;
+import java.nio.channels.ClosedChannelException;
 import java.nio.channels.SocketChannel;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
@@ -45,8 +46,7 @@ public class ESPHomeConnection {
     public synchronized void send(ByteBuffer buffer) throws ProtocolAPIError {
         SocketChannel channel = socketChannel;
         if (channel == null) {
-            logger.warn("[{}] Attempted to send data on a closed connection", logPrefix);
-            return;
+            throw new ConnectionClosedError(String.format("[%s] Connection is closed", logPrefix));
         }
         try {
             // The channel is non-blocking: write returns 0 while the socket send buffer is full
@@ -55,7 +55,9 @@ public class ESPHomeConnection {
                 logger.trace("[{}] Writing data {} bytes", logPrefix, buffer.remaining());
                 if (channel.write(buffer) == 0) {
                     if (!channel.isOpen()) {
-                        throw new ProtocolAPIError(String.format("[%s] Connection closed while sending", logPrefix));
+                        // Only a local close() makes the channel report closed
+                        throw new ConnectionClosedError(
+                                String.format("[%s] Connection closed while sending", logPrefix));
                     }
                     if (System.nanoTime() - deadline > 0) {
                         throw new ProtocolAPIError(
@@ -65,6 +67,9 @@ public class ESPHomeConnection {
                     LockSupport.parkNanos(WRITE_RETRY_NANOS);
                 }
             }
+        } catch (ClosedChannelException e) {
+            // Includes AsynchronousCloseException: close() ran while this thread was writing
+            throw new ConnectionClosedError(String.format("[%s] Connection closed while sending", logPrefix));
         } catch (IOException e) {
             throw new ProtocolAPIError(String.format("[%s] Error sending message: %s ", logPrefix, e));
         }
