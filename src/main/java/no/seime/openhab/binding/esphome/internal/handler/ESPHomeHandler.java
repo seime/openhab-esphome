@@ -492,7 +492,12 @@ public class ESPHomeHandler extends BaseThingHandler
         if (helper == null || connectionState != ConnectionState.CONNECTED) {
             throw new ProtocolAPIError(String.format("[%s] Device is not connected", logPrefix));
         }
-        helper.send(message);
+        try {
+            helper.send(message);
+        } catch (ConnectionClosedError e) {
+            // A disconnect closed this helper after the checks above, possibly with a reconnect already done
+            throw new ProtocolAPIError(String.format("[%s] Device is not connected", logPrefix), e);
+        }
     }
 
     public ScheduledFuture<?> schedule(Runnable command, long delay, TimeUnit unit) {

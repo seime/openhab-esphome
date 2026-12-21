@@ -429,6 +429,9 @@ public class EncryptedFrameHelper {
             ByteBuffer frame = encodeFrame(message);
             try {
                 connection.send(frame);
+            } catch (ConnectionClosedError e) {
+                // Closed locally: whoever closed it already handles the disconnect
+                throw e;
             } catch (ProtocolAPIError e) {
                 // The frame used a nonce and may be partly written, so the device can no longer decode the stream
                 connection.close();

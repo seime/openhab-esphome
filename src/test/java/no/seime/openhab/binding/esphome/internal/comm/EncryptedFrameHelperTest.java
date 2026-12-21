@@ -10,6 +10,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
@@ -262,9 +263,10 @@ class EncryptedFrameHelperTest {
     }
 
     @Test
-    void sendOnClosedConnectionFails() {
-        assertThrows(ProtocolAPIError.class, () -> helper.send(PingRequest.getDefaultInstance()));
-        verify(listener).onEndOfStream(anyString());
+    void sendOnClosedConnectionFailsWithoutReportingDisconnect() {
+        assertThrows(ConnectionClosedError.class, () -> helper.send(PingRequest.getDefaultInstance()));
+        // Whoever closed the connection reports the disconnect
+        verify(listener, never()).onEndOfStream(anyString());
     }
 
     @Test

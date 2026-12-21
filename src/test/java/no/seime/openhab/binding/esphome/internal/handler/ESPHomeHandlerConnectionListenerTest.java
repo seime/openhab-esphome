@@ -19,6 +19,8 @@ import io.esphome.api.SerialProxyWriteRequest;
 import io.esphome.api.SubscribeHomeAssistantStateResponse;
 import no.seime.openhab.binding.esphome.internal.*;
 import no.seime.openhab.binding.esphome.internal.comm.CommunicationError;
+import no.seime.openhab.binding.esphome.internal.comm.ConnectionClosedError;
+import no.seime.openhab.binding.esphome.internal.comm.ProtocolAPIError;
 
 class ESPHomeHandlerConnectionListenerTest extends AbstractESPHomeHandlerTest {
 
@@ -73,6 +75,18 @@ class ESPHomeHandlerConnectionListenerTest extends AbstractESPHomeHandlerTest {
         }
         assertFalse(packetThread.isAlive());
         verify(frameHelper).send(write);
+    }
+
+    @Test
+    void sendOnHelperClosedByARacingDisconnectReportsNotConnected() throws Exception {
+        setConnected();
+        doThrow(new ConnectionClosedError("Connection is closed")).when(frameHelper).send(any());
+
+        ProtocolAPIError e = assertThrows(ProtocolAPIError.class,
+                () -> handler.sendMessage(PingRequest.getDefaultInstance()));
+
+        assertFalse(e instanceof ConnectionClosedError);
+        assertTrue(e.getMessage().contains("Device is not connected"), e.getMessage());
     }
 
     @Test
