@@ -158,7 +158,7 @@ class ESPHomeHandlerAudioServicesTest {
             .build();
     private static final VoiceAssistantResponse REJECT = VoiceAssistantResponse.newBuilder().setError(true).build();
     private static final SubscribeVoiceAssistantRequest SUBSCRIBE = SubscribeVoiceAssistantRequest.newBuilder()
-            .setSubscribe(true).setFlags(1).build();
+            .setSubscribe(true).setFlags(1 | 1 << 2).build();
     private static final SubscribeVoiceAssistantRequest UNSUBSCRIBE = SubscribeVoiceAssistantRequest.newBuilder()
             .setSubscribe(false).build();
     private static final VoiceAssistantEventResponse TTS_START = VoiceAssistantEventResponse.newBuilder()
