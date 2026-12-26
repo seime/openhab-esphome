@@ -20,6 +20,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Delayed;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -414,6 +415,29 @@ class ESPHomeVoiceAssistantAudioSourceTest {
         inOrder.verify(handler).sendMessage(RUN_END);
         source.endReply();
         verify(handler, times(1)).sendMessage(RUN_END);
+    }
+
+    @Test
+    void doesNotStopPlaybackWhenTheDeviceEndsTheRunAfterItsReply() throws Exception {
+        startDialogRun().close();
+        AtomicInteger stops = new AtomicInteger();
+        assertEquals(ReplyPlayback.DEVICE, source.startReply(REPLY_URL, stops::incrementAndGet));
+        runMicrophoneStopWait();
+
+        source.handleVoiceAssistantRequest(VoiceAssistantRequest.newBuilder().setStart(false).build());
+
+        assertEquals(0, stops.get());
+    }
+
+    @Test
+    void stopsTheReplyPlayedByTheSinkWhenTheDeviceEndsTheRun() throws Exception {
+        startDialogRun().close();
+        AtomicInteger stops = new AtomicInteger();
+        assertEquals(ReplyPlayback.SINK, source.startReply(null, stops::incrementAndGet));
+
+        source.handleVoiceAssistantRequest(VoiceAssistantRequest.newBuilder().setStart(false).build());
+
+        assertEquals(1, stops.get());
     }
 
     @Test

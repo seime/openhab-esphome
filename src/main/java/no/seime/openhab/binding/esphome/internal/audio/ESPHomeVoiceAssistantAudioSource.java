@@ -370,7 +370,8 @@ public class ESPHomeVoiceAssistantAudioSource implements AudioSource {
             if (wasStreaming) {
                 sendEvent(VoiceAssistantEvent.VOICE_ASSISTANT_RUN_END);
             }
-            endReply(true);
+            // the device stops a reply it plays itself, a stop command would only end other playback like music
+            endReply(!isReplySentToDevice());
             setAssistantState(AssistantState.IDLE);
             return;
         }
