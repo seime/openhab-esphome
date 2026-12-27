@@ -864,6 +864,50 @@ class ESPHomeHandlerAudioServicesTest {
     }
 
     @Test
+    void prefersTheConfiguredVoiceLocationItem() throws Exception {
+        DialogProvider provider = voiceDialogProvider();
+        when(provider.startDialog(any(), any(), any(), any(), any())).thenReturn(() -> {
+        });
+        Mockito.lenient().when(voiceLocationResolver.resolve(any())).thenReturn("Kitchen");
+        configureVoiceLocationItem("Office");
+
+        registerVoiceAssistantSourceWithMediaPlayer();
+
+        verify(provider).startDialog(any(), any(), eq("Office"), isNull(), any());
+    }
+
+    @Test
+    void passesTheConfiguredVoiceLocationItemWhenOpenHABReportsTheDialogIdle() throws Exception {
+        IdleDialogProvider provider = voiceDialogProvider(IdleDialogProvider.class);
+        when(provider.startDialog(any(), any(), any(), any(), any(), any())).thenReturn(() -> {
+        });
+        configureVoiceLocationItem("Office");
+
+        registerVoiceAssistantSourceWithMediaPlayer();
+
+        verify(provider).startDialog(any(), any(), eq("Office"), isNull(), any(), any());
+    }
+
+    @Test
+    void ignoresABlankVoiceLocationItem() throws Exception {
+        DialogProvider provider = voiceDialogProvider();
+        when(provider.startDialog(any(), any(), any(), any(), any())).thenReturn(() -> {
+        });
+        voiceLocation("Kitchen");
+        configureVoiceLocationItem(" ");
+
+        registerVoiceAssistantSourceWithMediaPlayer();
+
+        verify(provider).startDialog(any(), any(), eq("Kitchen"), isNull(), any());
+    }
+
+    private void configureVoiceLocationItem(String locationItem) throws Exception {
+        ESPHomeConfiguration config = new ESPHomeConfiguration();
+        config.voiceLocationItem = locationItem;
+        setField("config", config);
+    }
+
+    @Test
     void restartsTheVoiceDialogWhenALinkMovesItToAnotherLocation() throws Exception {
         DialogProvider provider = voiceDialogProvider();
         ArgumentCaptor<Runnable> onAbort = ArgumentCaptor.forClass(Runnable.class);

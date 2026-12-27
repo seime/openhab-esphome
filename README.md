@@ -152,6 +152,7 @@ is useful for devices that are known to be online, but be just sleeping when the
 | `deviceLogLevel`          | `text`    | ESPHome device log level to stream from the device.                                                                                                                                                                                                                                                                                                                                                                                                 | NONE     | no                               | yes      |
 | `enableBluetoothProxy`    | `boolean` | Allow this device to proxy Bluetooth traffic. Requires ESPHome device to be configured with `bluetooth_proxy`                                                                                                                                                                                                                                                                                                                                       | false    | no                               | no       |
 | `voiceDialog`             | `boolean` | Start an openHAB voice dialog when the device detects its wake word. Uses openHAB's default voice services. Turn off to set up your own dialog. Requires openHAB 5.1 or newer.                                                                                                                                                                                                                                                                      | true     | no                               | no       |
+| `voiceLocationItem`       | `text`    | Name of the semantic Location Item of the room the device is in, used for room-based voice requests. If not set, the Location of the Item linked to the `voiceAssistant` channel is used. Only applies if `voiceDialog` is on.                                                                                                                                                                                                                      |          | no                               | no       |
 | `configFileFullPath`      | `text`    | Fully qualified path to esphome yaml for this device. Used for firmware upgrades.                                                                                                                                                                                                                                                                                                                                                                   |          | no                               | yes      |
 
 ## Channels
@@ -326,6 +327,9 @@ To support room-based voice requests, link this channel to an Item in a semantic
 is in a Location. The voice dialog then tells the interpreter which room the device is in, so interpreters that support
 it can apply a request like "turn on the light" to that room. Changes can take until the end of the next conversation to
 apply.
+
+To set the room explicitly instead, set `voiceLocationItem` on the Thing to the name of the Location Item. It takes
+precedence over the Location of the linked Item.
 
 ## Full Example file example
 
