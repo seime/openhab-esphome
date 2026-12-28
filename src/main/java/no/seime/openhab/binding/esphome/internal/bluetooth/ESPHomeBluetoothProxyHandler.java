@@ -299,9 +299,9 @@ public class ESPHomeBluetoothProxyHandler extends AbstractBluetoothBridgeHandler
             // No newer connection has reported its slots
             connectionSlots.remove(handler.getThing().getUID());
             scannerStates.remove(handler.getThing().getUID());
-            // The ESP may have been restarted, which clears a stuck Bluetooth stack
-            connectFailures.keySet().removeIf(path -> path.esp().equals(handler.getThing().getUID()));
         }
+        connectFailures.entrySet().removeIf(entry -> entry.getKey().esp().equals(handler.getThing().getUID())
+                && entry.getValue().generation() <= upToGeneration);
         List<Long> lostAddresses = deviceLinks.entrySet().stream().filter(
                 entry -> entry.getValue().handler() == handler && entry.getValue().generation() <= upToGeneration)
                 .map(Map.Entry::getKey).toList();
@@ -412,7 +412,7 @@ public class ESPHomeBluetoothProxyHandler extends AbstractBluetoothBridgeHandler
             });
             handleRawAdvertisement(rawAdvertisementsResponse, handler);
         } else if (message instanceof BluetoothDeviceConnectionResponse rsp) {
-            routeToDevice(rsp.getAddress(), "connection", device -> device.handleConnectionsMessage(rsp));
+            routeToDevice(rsp.getAddress(), "connection", device -> device.handleConnectionsMessage(rsp, handler));
         } else if (message instanceof BluetoothGATTGetServicesResponse rsp) {
             routeToDevice(rsp.getAddress(), "gatt services", device -> device.handleGattServicesMessage(rsp));
         } else if (message instanceof BluetoothGATTGetServicesDoneResponse rsp) {
@@ -618,7 +618,11 @@ public class ESPHomeBluetoothProxyHandler extends AbstractBluetoothBridgeHandler
 
     private boolean isFailingRepeatedly(long address, ThingUID device, Instant now) {
         ConnectFailures failures = connectFailures.get(new ConnectPath(address, device));
-        return failures != null && failures.count() >= MAX_CONNECT_FAILURES
+        ESPHomeHandler handler = getESPHomeHandler(device);
+        // Failures on an earlier API connection don't count, even before they are cleaned up: the ESP may have been
+        // restarted since, which clears a stuck Bluetooth stack
+        return failures != null && handler != null && failures.generation() == handler.getConnectionGeneration()
+                && failures.count() >= MAX_CONNECT_FAILURES
                 && Duration.between(failures.last(), now).compareTo(CONNECT_FAILURE_PENALTY) < 0;
     }
 
@@ -628,12 +632,18 @@ public class ESPHomeBluetoothProxyHandler extends AbstractBluetoothBridgeHandler
      *
      * @param address the Bluetooth device address
      * @param handler the ESPHome device
+     * @param linkGeneration the handler's connection generation the connect was sent on, see {@link #linkDevice}
      */
-    public void recordConnectFailure(long address, ESPHomeHandler handler) {
+    public void recordConnectFailure(long address, ESPHomeHandler handler, long linkGeneration) {
+        if (linkGeneration != handler.getConnectionGeneration()) {
+            return; // Says nothing about the ESP's current API connection
+        }
         ThingUID esp = handler.getThing().getUID();
         ConnectFailures failures = connectFailures.merge(new ConnectPath(address, esp),
-                new ConnectFailures(1, clock.instant()),
-                (previous, latest) -> new ConnectFailures(previous.count() + 1, latest.last()));
+                new ConnectFailures(1, clock.instant(), linkGeneration),
+                (previous, latest) -> previous.generation() == linkGeneration
+                        ? new ConnectFailures(previous.count() + 1, latest.last(), linkGeneration)
+                        : latest);
         if (failures.count() == MAX_CONNECT_FAILURES) {
             logger.info(
                     "ESPHome device {} failed to connect to Bluetooth device {} {} times in a row, trying other ESPHome devices first",
@@ -902,7 +912,7 @@ public class ESPHomeBluetoothProxyHandler extends AbstractBluetoothBridgeHandler
     private record ConnectPath(long address, ThingUID esp) {
     }
 
-    private record ConnectFailures(int count, Instant last) {
+    private record ConnectFailures(int count, Instant last, long generation) {
     }
 
     private record DeviceAndRSSI(ThingUID device, int rssi, Instant lastSeen) implements Comparable<DeviceAndRSSI> {

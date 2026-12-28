@@ -4,7 +4,6 @@ import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -146,36 +145,49 @@ public class ESPHomeBluetoothDevice extends BaseBluetoothDevice {
         notifyListeners(BluetoothEventType.SCAN_RECORD, notification);
     }
 
-    public void handleConnectionsMessage(BluetoothDeviceConnectionResponse rsp) {
+    /**
+     * @param rsp the connection state reported by the ESP
+     * @param sender the ESP that sent it. Ignored unless the device is linked through this ESP: it may be a late answer
+     *            from one that was given up on.
+     */
+    public void handleConnectionsMessage(BluetoothDeviceConnectionResponse rsp, ESPHomeHandler sender) {
         boolean connected = rsp.getConnected();
         int error = rsp.getError();
-        logger.debug("[{}] Connection state changed: connected={}, error={}, mtu={}", address, connected, error,
-                rsp.getMtu());
+        ThingUID espDevice = sender.getThing().getUID();
+        logger.debug("[{}] Connection state changed via {}: connected={}, error={}, mtu={}", address, espDevice,
+                connected, error, rsp.getMtu());
 
-        cancelStateTimeout();
-        String espDevice = describeESPHomeDevice();
-        if (connected) {
-            logger.info("Bluetooth thing {} connected to {} via ESPHome device {} (mtu={})", describeThings(), address,
-                    espDevice, rsp.getMtu());
-            recordEvent(lockToHandler, EventType.CONNECTED, "mtu " + rsp.getMtu());
-            synchronized (connectMonitor) {
-                ESPHomeHandler handler = lockToHandler;
-                if (handler != null) {
-                    proxyHandler.recordConnectSuccess(getAddressAsLong(), handler);
-                }
+        BluetoothException disconnectCause = null;
+        // The answer and the state timeout both end the attempt, so each checks and changes the state in one step
+        synchronized (connectMonitor) {
+            if (lockToHandler != sender) {
+                logger.debug("[{}] Ignoring connection state from {}, not linked through it", address, espDevice);
+                return;
+            }
+            cancelStateTimeout();
+            if (connected) {
+                recordEvent(sender, EventType.CONNECTED, "mtu " + rsp.getMtu());
+                proxyHandler.recordConnectSuccess(getAddressAsLong(), sender);
                 connectPending = false;
                 connectionState = ConnectionState.CONNECTED;
                 connectMonitor.notifyAll();
+            } else if (!prepareRetryAfterFailure(error, sender)) {
+                disconnectCause = new BluetoothException(
+                        "Device disconnected" + (error != 0 ? " (esphome error=" + error + ")" : ""));
+                releaseLink(disconnectCause);
             }
+        }
+        if (connected) {
+            logger.info("Bluetooth thing {} connected to {} via ESPHome device {} (mtu={})", describeThings(), address,
+                    espDevice, rsp.getMtu());
             notifyListeners(BluetoothEventType.CONNECTION_STATE,
                     new BluetoothConnectionStatusNotification(ConnectionState.CONNECTED));
-        } else if (retryConnectAfterFailure(error)) {
-            // the next ESP is tried, or a free slot is awaited
-        } else {
+        } else if (disconnectCause != null) {
             logger.info("Bluetooth thing {} disconnected from {} via ESPHome device {}{}", describeThings(), address,
                     espDevice, error != 0 ? " (esphome error=" + error + ")" : "");
-            releaseConnection(new BluetoothException(
-                    "Device disconnected" + (error != 0 ? " (esphome error=" + error + ")" : "")));
+            notifyReleased(disconnectCause);
+        } else {
+            tryConnect();
         }
     }
 
@@ -236,23 +248,27 @@ public class ESPHomeBluetoothDevice extends BaseBluetoothDevice {
     }
 
     private void onStateTimeout(int generation, ConnectionState pendingState, ESPHomeHandler handler) {
-        if (generation != stateGeneration.get() || connectionState != pendingState || lockToHandler != handler) {
-            return; // The ESP answered, or the device moved on, before the timeout fired
+        BluetoothException cause = new BluetoothException("ESPHome device did not respond to " + pendingState);
+        synchronized (connectMonitor) {
+            if (generation != stateGeneration.get() || connectionState != pendingState || lockToHandler != handler) {
+                return; // The ESP answered, or the device moved on, before the timeout fired
+            }
+            logger.warn(
+                    "Bluetooth thing {}: ESPHome device {} did not confirm {} {} within {} ms, releasing the connection",
+                    describeThings(), handler.getThing().getUID(),
+                    pendingState == ConnectionState.CONNECTING ? "connect to" : "disconnect from", address,
+                    DEFAULT_STATE_TIMEOUT_MILLIS);
+            stateGeneration.incrementAndGet();
+            stateTimeout = null;
+            if (pendingState == ConnectionState.CONNECTING) {
+                proxyHandler.recordConnectFailure(getAddressAsLong(), handler, linkGeneration);
+            }
+            // Best effort: ask the ESP to drop whatever it may still hold, as we stop tracking its answers below.
+            handler.sendBluetoothCommand(BluetoothDeviceRequest.newBuilder().setAddress(getAddressAsLong())
+                    .setRequestType(BluetoothDeviceRequestType.BLUETOOTH_DEVICE_REQUEST_TYPE_DISCONNECT).build());
+            releaseLink(cause);
         }
-        logger.warn(
-                "Bluetooth thing {}: ESPHome device {} did not confirm {} {} within {} ms, releasing the connection",
-                describeThings(), handler.getThing().getUID(),
-                pendingState == ConnectionState.CONNECTING ? "connect to" : "disconnect from", address,
-                DEFAULT_STATE_TIMEOUT_MILLIS);
-        stateGeneration.incrementAndGet();
-        stateTimeout = null;
-        if (pendingState == ConnectionState.CONNECTING) {
-            proxyHandler.recordConnectFailure(getAddressAsLong(), handler);
-        }
-        // Best effort: ask the ESP to drop whatever it may still hold, as we stop tracking its answers below.
-        handler.sendBluetoothCommand(BluetoothDeviceRequest.newBuilder().setAddress(getAddressAsLong())
-                .setRequestType(BluetoothDeviceRequestType.BLUETOOTH_DEVICE_REQUEST_TYPE_DISCONNECT).build());
-        releaseConnection(new BluetoothException("ESPHome device did not respond to " + pendingState));
+        notifyReleased(cause);
     }
 
     public void handleGattServicesMessage(BluetoothGATTGetServicesResponse rsp) {
@@ -379,11 +395,6 @@ public class ESPHomeBluetoothDevice extends BaseBluetoothDevice {
         return things.isEmpty() ? "unknown thing" : things;
     }
 
-    private String describeESPHomeDevice() {
-        ESPHomeHandler handler = lockToHandler;
-        return handler != null ? handler.getThing().getUID().toString() : "unknown";
-    }
-
     private void failAllPending(Throwable throwable) {
         pendingReads.values().forEach(f -> f.completeExceptionally(throwable));
         pendingReads.clear();
@@ -476,15 +487,23 @@ public class ESPHomeBluetoothDevice extends BaseBluetoothDevice {
             }
             List<ConnectionCandidate> candidates = proxyHandler.getConnectionCandidates(getAddressAsLong()).stream()
                     .filter(c -> !failedHandlers.contains(c.handler().getThing().getUID())).toList();
-            Optional<ConnectionCandidate> withSlot = candidates.stream().filter(ConnectionCandidate::mayHaveFreeSlot)
-                    .findFirst();
-            if (withSlot.isPresent()) {
+            for (ConnectionCandidate candidate : candidates) {
+                if (!candidate.mayHaveFreeSlot()) {
+                    continue;
+                }
                 // Select the ESP once, at connect time, and lock the connection to it so that subsequent RSSI changes
                 // on other ESPs do not switch the proxy mid-session.
-                ESPHomeHandler esp = withSlot.get().handler();
+                ESPHomeHandler esp = candidate.handler();
+                long generation = proxyHandler.linkDevice(this, esp);
+                if (!esp.isBluetoothProxyStarted()) {
+                    // Went offline since it was picked. The cleanup for that may have run before the device was linked,
+                    // so nothing would release the link. If it goes offline after this check, the cleanup finds it.
+                    proxyHandler.unlinkDevice(this);
+                    continue;
+                }
                 connectAttempts++;
                 lockToHandler = esp;
-                linkGeneration = proxyHandler.linkDevice(this, esp);
+                linkGeneration = generation;
                 proxyHandler.reserveConnectionSlot(esp);
                 logger.info("Bluetooth thing {} connecting to {} via ESPHome device {}{}", describeThings(), address,
                         esp.getThing().getUID(), connectAttempts > 1 ? " (attempt " + connectAttempts + ")" : "");
@@ -521,38 +540,36 @@ public class ESPHomeBluetoothDevice extends BaseBluetoothDevice {
     /**
      * Handles a connect that the ESP reports as failed before the device was connected: an ESP without a free slot
      * refuses at once (error 0), other errors mean the ESP could not reach the device. Another ESP is tried while
-     * attempts are left.
+     * attempts are left. Call with {@code connectMonitor} held.
      *
      * @param error the ESPHome error code
-     * @return true if the connect goes on, false if the failure is final
+     * @param failedHandler the ESP, which the device is linked through
+     * @return true if the link was dropped and {@link #tryConnect} is to be called without {@code connectMonitor},
+     *         false if the failure is final
      */
-    private boolean retryConnectAfterFailure(int error) {
-        synchronized (connectMonitor) {
-            ESPHomeHandler failedHandler = lockToHandler;
-            if (!connectPending || connectionState != ConnectionState.CONNECTING || failedHandler == null) {
-                return false;
-            }
-            if (error != 0) {
-                proxyHandler.recordConnectFailure(getAddressAsLong(), failedHandler);
-            }
-            if (connectAttempts >= MAX_CONNECT_ATTEMPTS) {
-                return false;
-            }
-            if (error == 0) {
-                logger.debug("[{}] ESPHome proxy {} has no free connection slot", address,
-                        failedHandler.getThing().getUID());
-                proxyHandler.markNoFreeConnectionSlot(failedHandler);
-                recordEvent(failedHandler, EventType.REFUSED_NO_SLOT, "no free connection slot");
-            } else {
-                logger.debug("[{}] ESPHome proxy {} failed to connect (esphome error={})", address,
-                        failedHandler.getThing().getUID(), error);
-                failedHandlers.add(failedHandler.getThing().getUID());
-                recordEvent(failedHandler, EventType.FAILED, "esphome error=" + error);
-            }
-            proxyHandler.unlinkDevice(this);
-            lockToHandler = null;
+    private boolean prepareRetryAfterFailure(int error, ESPHomeHandler failedHandler) {
+        if (!connectPending || connectionState != ConnectionState.CONNECTING) {
+            return false;
         }
-        tryConnect();
+        if (error != 0) {
+            proxyHandler.recordConnectFailure(getAddressAsLong(), failedHandler, linkGeneration);
+        }
+        if (connectAttempts >= MAX_CONNECT_ATTEMPTS) {
+            return false;
+        }
+        if (error == 0) {
+            logger.debug("[{}] ESPHome proxy {} has no free connection slot", address,
+                    failedHandler.getThing().getUID());
+            proxyHandler.markNoFreeConnectionSlot(failedHandler);
+            recordEvent(failedHandler, EventType.REFUSED_NO_SLOT, "no free connection slot");
+        } else {
+            logger.debug("[{}] ESPHome proxy {} failed to connect (esphome error={})", address,
+                    failedHandler.getThing().getUID(), error);
+            failedHandlers.add(failedHandler.getThing().getUID());
+            recordEvent(failedHandler, EventType.FAILED, "esphome error=" + error);
+        }
+        proxyHandler.unlinkDevice(this);
+        lockToHandler = null;
         return true;
     }
 

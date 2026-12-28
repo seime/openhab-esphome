@@ -136,7 +136,7 @@ public class ESPHomeBluetoothProxyHandlerTest {
 
     private void failConnects(ESPHomeHandler esp, int times) {
         for (int i = 0; i < times; i++) {
-            proxy.recordConnectFailure(ADDRESS, esp);
+            proxy.recordConnectFailure(ADDRESS, esp, esp.getConnectionGeneration());
         }
     }
 
@@ -183,7 +183,7 @@ public class ESPHomeBluetoothProxyHandlerTest {
 
     @Test
     void connectFailuresOnlyCountForTheDeviceThatFailed() {
-        long otherAddress = 0xE4850104259BL;
+        long otherAddress = 0x112233445566L;
         proxy.updateDeviceLocation(otherAddress, -50, espA);
         proxy.updateDeviceLocation(otherAddress, -55, espB);
 
@@ -205,6 +205,30 @@ public class ESPHomeBluetoothProxyHandlerTest {
         failConnects(espA, ESPHomeBluetoothProxyHandler.MAX_CONNECT_FAILURES);
         proxy.handleESPHomeHandlerDisconnected(espA, 2);
         assertEquals(List.of(espA, espB), candidateHandlers());
+    }
+
+    @Test
+    void connectFailuresEndWithTheApiConnectionEvenBeforeItsCleanup() {
+        proxy.updateDeviceLocation(ADDRESS, -50, espA);
+        proxy.updateDeviceLocation(ADDRESS, -55, espB);
+        when(espA.getConnectionGeneration()).thenReturn(1L);
+        failConnects(espA, ESPHomeBluetoothProxyHandler.MAX_CONNECT_FAILURES);
+        assertEquals(List.of(espB, espA), candidateHandlers());
+
+        // espA lost the connection (generation 2) and reconnected (3) before the cleanup ran
+        when(espA.getConnectionGeneration()).thenReturn(3L);
+        assertEquals(List.of(espA, espB), candidateHandlers());
+
+        // a connect sent on the lost connection does not count, new failures are counted from zero
+        proxy.recordConnectFailure(ADDRESS, espA, 1);
+        failConnects(espA, ESPHomeBluetoothProxyHandler.MAX_CONNECT_FAILURES - 1);
+        assertEquals(List.of(espA, espB), candidateHandlers());
+        failConnects(espA, 1);
+        assertEquals(List.of(espB, espA), candidateHandlers());
+
+        // the late cleanup keeps what belongs to the new connection
+        proxy.handleESPHomeHandlerDisconnected(espA, 2);
+        assertEquals(List.of(espB, espA), candidateHandlers());
     }
 
     @Test
@@ -249,7 +273,7 @@ public class ESPHomeBluetoothProxyHandlerTest {
         ESPHomeBluetoothDevice device = proxy.getDevice(BluetoothAddressUtil.createAddress(ADDRESS));
         assertTrue(device.connect());
         device.handleConnectionsMessage(BluetoothDeviceConnectionResponse.newBuilder().setAddress(ADDRESS)
-                .setConnected(true).setMtu(23).build());
+                .setConnected(true).setMtu(23).build(), espA);
         assertEquals(ConnectionState.CONNECTED, device.getConnectionState());
         // while bound to espA, a connect is refused
         assertFalse(device.connect());
@@ -305,7 +329,7 @@ public class ESPHomeBluetoothProxyHandlerTest {
         ESPHomeBluetoothDevice device = proxy.getDevice(BluetoothAddressUtil.createAddress(ADDRESS));
         assertTrue(device.connect());
         device.handleConnectionsMessage(BluetoothDeviceConnectionResponse.newBuilder().setAddress(ADDRESS)
-                .setConnected(true).setMtu(23).build());
+                .setConnected(true).setMtu(23).build(), esp);
         assertEquals(ConnectionState.CONNECTED, device.getConnectionState());
         return device;
     }
