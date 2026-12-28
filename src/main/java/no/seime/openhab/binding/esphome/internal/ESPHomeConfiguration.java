@@ -58,4 +58,7 @@ public class ESPHomeConfiguration {
     public boolean deepSleepAssumeOnline = false;
 
     public boolean voiceDialog = true;
+
+    @Nullable
+    public String voiceLocationItem;
 }
