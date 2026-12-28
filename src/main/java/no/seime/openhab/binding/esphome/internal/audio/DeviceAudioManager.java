@@ -331,9 +331,9 @@ public class DeviceAudioManager {
         }
         String locationItem = voiceLocationItem.get();
         AtomicBoolean stopped = new AtomicBoolean();
-        Runnable trigger;
+        AudioDialogProviderShim.Dialog dialog;
         try {
-            trigger = AudioDialogProviderShim.startDialog(bundleContext, sink, source, locationItem,
+            dialog = AudioDialogProviderShim.startDialog(bundleContext, sink, source, locationItem,
                     () -> onVoiceDialogStopped(source, stopped), source::onDialogIdle);
         } catch (UnsupportedOperationException e) {
             logger.debug("[{}] Voice dialog not supported: {}", handler.getLogPrefix(), e.getMessage());
@@ -346,7 +346,8 @@ public class DeviceAudioManager {
         if (stopped.get()) {
             return false;
         }
-        source.setDialogTrigger(trigger);
+        source.setClosedBeforeReply(dialog.closesStreamBeforeReply());
+        source.setDialogTrigger(dialog.trigger());
         voiceDialogLocationItem = locationItem;
         audioSinks.values().forEach(s -> s.setVoiceAssistant(s == sink ? source : null));
         logger.debug("[{}] Voice dialog started for {} and {} in location {}", handler.getLogPrefix(), source.getId(),
