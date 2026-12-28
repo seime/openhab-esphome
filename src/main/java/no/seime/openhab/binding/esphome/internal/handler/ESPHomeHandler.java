@@ -195,8 +195,7 @@ public class ESPHomeHandler extends BaseThingHandler
         this.connectionTargetResolver = new ConnectionTargetResolver(mdnsHostnameResolver);
         this.serialPortProvider = serialPortProvider;
         this.audioManager = new DeviceAudioManager(this, bundleContext, audioHTTPServer, networkAddressService,
-                bindingConfiguration, () -> config != null && config.voiceDialog,
-                () -> voiceLocationResolver.resolve(new ChannelUID(getThing().getUID(), CHANNEL_VOICE_ASSISTANT)),
+                bindingConfiguration, () -> config != null && config.voiceDialog, this::voiceLocationItem,
                 this::runIfConnected);
 
         this.entityMessageHandlers = new EntityMessageHandlers(this);
@@ -959,6 +958,16 @@ public class ESPHomeHandler extends BaseThingHandler
                             .create(new ChannelUID(thing.getUID(), CHANNEL_VOICE_ASSISTANT), CoreItemFactory.STRING)
                             .withType(new ChannelTypeUID(BINDING_ID, CHANNEL_VOICE_ASSISTANT)).build());
         }
+    }
+
+    /**
+     * @return the configured Location item, else the Location of the items linked to the voice assistant channel
+     */
+    private @Nullable String voiceLocationItem() {
+        ESPHomeConfiguration config = this.config;
+        String configured = config != null ? StringUtils.trimToNull(config.voiceLocationItem) : null;
+        return configured != null ? configured
+                : voiceLocationResolver.resolve(new ChannelUID(thing.getUID(), CHANNEL_VOICE_ASSISTANT));
     }
 
     public void updateVoiceAssistantState(String state) {

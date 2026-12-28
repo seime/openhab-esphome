@@ -201,6 +201,16 @@
 					openHAB's wake word detection. Requires openHAB 5.1 or newer.</description>
 				<default>true</default>
 			</parameter>
+			<parameter name="voiceLocationItem" type="text" required="false" groupName="voice">
+				<context>item</context>
+				<filter>
+					<criteria name="type">Group</criteria>
+					<criteria name="semantic">Location</criteria>
+				</filter>
+				<label>Location Item</label>
+				<description>Semantic Location Item of the room the device is in, used for room-based voice requests. If not set,
+					the Location of the Item linked to the voiceAssistant channel is used. Only applies if the voice dialog is on.</description>
+			</parameter>
 
 			<parameter name="configFileFullPath" type="text" required="false" groupName="firmware">
 				<label>Full path to ESPHome configuration file</label>
