@@ -42,7 +42,7 @@ import no.seime.openhab.binding.esphome.internal.handler.ESPHomeHandler;
 
 public class ESPHomeBluetoothProxyHandlerTest {
 
-    private static final long ADDRESS = 0xE48501042595L;
+    private static final long ADDRESS = 0x00005E005301L;
 
     private final ThingRegistry thingRegistry = mock(ThingRegistry.class);
     private final Bridge bridge = mock(Bridge.class);
@@ -365,7 +365,7 @@ public class ESPHomeBluetoothProxyHandlerTest {
         proxy.updateDeviceLocation(ADDRESS, -75, espB);
         proxy.handleBluetoothMessage(BluetoothConnectionsFreeResponse.newBuilder().setFree(2).setLimit(3)
                 .addAllocated(ADDRESS).addAllocated(0).addAllocated(0).build(), espA);
-        bluetoothThing("bluetooth:duofresh:proxy:wc", "E4:85:01:04:25:95");
+        bluetoothThing("bluetooth:duofresh:proxy:wc", "00:00:5E:00:53:01");
 
         ProxyStatusSnapshot snapshot = proxy.getStatusSnapshot();
 
@@ -374,14 +374,14 @@ public class ESPHomeBluetoothProxyHandlerTest {
                 .findFirst().orElseThrow();
         assertEquals(2, a.freeSlots());
         assertEquals(3, a.slotLimit());
-        assertEquals(List.of("E4:85:01:04:25:95"), a.allocated(), "empty slots (address 0) are left out");
+        assertEquals(List.of("00:00:5E:00:53:01"), a.allocated(), "empty slots (address 0) are left out");
         assertEquals(1, a.devicesHeard());
         ProxyStatusSnapshot.EspStatus c = snapshot.esps().stream().filter(e -> e.uid().equals("esphome:device:c"))
                 .findFirst().orElseThrow();
         assertEquals(ConnectionCandidate.UNKNOWN_FREE_SLOTS, c.freeSlots());
 
         ProxyStatusSnapshot.DeviceStatus device = snapshot.devices().get(0);
-        assertEquals("E4:85:01:04:25:95", device.address());
+        assertEquals("00:00:5E:00:53:01", device.address());
         assertEquals("bluetooth:duofresh:proxy:wc", device.thingUid());
         assertEquals("Geberit WC", device.thingLabel());
         assertEquals(List.of(-60, -75), device.sightings().stream().map(ProxyStatusSnapshot.Sighting::rssi).toList());

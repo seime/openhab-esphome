@@ -16,7 +16,7 @@ import no.seime.openhab.binding.esphome.internal.bluetooth.BluetoothConnectionHi
 
 public class BluetoothConnectionHistoryTest {
 
-    private static final String ADDRESS = "E4:85:01:04:25:9B";
+    private static final String ADDRESS = "00:00:5E:00:53:02";
 
     private static class MutableClock extends Clock {
         Instant now = Instant.parse("2026-11-28T12:00:00Z");

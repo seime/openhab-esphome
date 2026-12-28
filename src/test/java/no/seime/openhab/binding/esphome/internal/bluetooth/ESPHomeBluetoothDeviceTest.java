@@ -63,7 +63,7 @@ public class ESPHomeBluetoothDeviceTest {
         when(proxyHandler.getScheduler()).thenReturn(scheduler);
         espA = mockEspHandler("esphome:device:a");
         espB = mockEspHandler("esphome:device:b");
-        device = new ESPHomeBluetoothDevice(proxyHandler, new BluetoothAddress("F4:60:77:6D:66:1A"));
+        device = new ESPHomeBluetoothDevice(proxyHandler, new BluetoothAddress("00:00:5E:00:53:03"));
         device.addListener(new RecordingListener());
     }
 
