@@ -119,6 +119,14 @@ public class ESPHomeBluetoothDeviceTest {
     }
 
     @Test
+    void connectIsRecordedAsSuccess() {
+        connectVia(espA);
+
+        verify(proxyHandler).recordConnectSuccess(device.getAddressAsLong(), espA);
+        verify(proxyHandler, never()).recordConnectFailure(anyLong(), any());
+    }
+
+    @Test
     void refusesConnectWhileBoundToAnotherEsp() {
         connectVia(espA);
         device.discoverServices();
@@ -221,6 +229,7 @@ public class ESPHomeBluetoothDeviceTest {
         assertEquals(ConnectionState.DISCONNECTED, notifiedStates.get(notifiedStates.size() - 1));
         verify(espA).sendBluetoothCommand(argThat(ESPHomeBluetoothDeviceTest::isDisconnectRequest));
         verify(proxyHandler).unlinkDevice(device);
+        verify(proxyHandler).recordConnectFailure(device.getAddressAsLong(), espA);
 
         // No longer bound, so the next attempt may use another ESP.
         candidates(espB);
@@ -354,6 +363,7 @@ public class ESPHomeBluetoothDeviceTest {
         refuseConnect(0);
 
         verify(proxyHandler).markNoFreeConnectionSlot(espA);
+        verify(proxyHandler, never()).recordConnectFailure(anyLong(), any());
         verify(espB).sendBluetoothCommand(argThat(ESPHomeBluetoothDeviceTest::isConnectRequest));
         assertEquals(ConnectionState.CONNECTING, device.getConnectionState());
         assertFalse(notifiedStates.contains(ConnectionState.DISCONNECTED), "failover must not report DISCONNECTED");
@@ -367,6 +377,7 @@ public class ESPHomeBluetoothDeviceTest {
         refuseConnect(133);
 
         verify(proxyHandler, never()).markNoFreeConnectionSlot(any());
+        verify(proxyHandler).recordConnectFailure(device.getAddressAsLong(), espA);
         verify(espB).sendBluetoothCommand(argThat(ESPHomeBluetoothDeviceTest::isConnectRequest));
     }
 
@@ -417,6 +428,8 @@ public class ESPHomeBluetoothDeviceTest {
 
         assertEquals(ConnectionState.DISCONNECTED, device.getConnectionState());
         verify(espD, never()).sendBluetoothCommand(any(GeneratedMessage.class));
+        // The last failure counts too, although no other ESP is tried
+        verify(proxyHandler).recordConnectFailure(device.getAddressAsLong(), espC);
         assertFalse(device.awaitConnection(10, TimeUnit.SECONDS));
     }
 

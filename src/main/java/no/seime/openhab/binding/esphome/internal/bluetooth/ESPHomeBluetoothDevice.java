@@ -83,6 +83,8 @@ public class ESPHomeBluetoothDevice extends BaseBluetoothDevice {
     private boolean connectPending;
     // True once a connect() refused because of the current binding to an ESP was logged at INFO
     private boolean refusedConnectLogged;
+    // True once a connect() without any usable ESP was logged at WARN
+    private boolean noProxyLogged;
     // True when the last connect() finally failed; makes awaitConnection() return early
     private boolean connectFailed;
     private int connectAttempts;
@@ -157,6 +159,10 @@ public class ESPHomeBluetoothDevice extends BaseBluetoothDevice {
                     espDevice, rsp.getMtu());
             recordEvent(lockToHandler, EventType.CONNECTED, "mtu " + rsp.getMtu());
             synchronized (connectMonitor) {
+                ESPHomeHandler handler = lockToHandler;
+                if (handler != null) {
+                    proxyHandler.recordConnectSuccess(getAddressAsLong(), handler);
+                }
                 connectPending = false;
                 connectionState = ConnectionState.CONNECTED;
                 connectMonitor.notifyAll();
@@ -240,6 +246,9 @@ public class ESPHomeBluetoothDevice extends BaseBluetoothDevice {
                 DEFAULT_STATE_TIMEOUT_MILLIS);
         stateGeneration.incrementAndGet();
         stateTimeout = null;
+        if (pendingState == ConnectionState.CONNECTING) {
+            proxyHandler.recordConnectFailure(getAddressAsLong(), handler);
+        }
         // Best effort: ask the ESP to drop whatever it may still hold, as we stop tracking its answers below.
         handler.sendBluetoothCommand(BluetoothDeviceRequest.newBuilder().setAddress(getAddressAsLong())
                 .setRequestType(BluetoothDeviceRequestType.BLUETOOTH_DEVICE_REQUEST_TYPE_DISCONNECT).build());
@@ -430,9 +439,16 @@ public class ESPHomeBluetoothDevice extends BaseBluetoothDevice {
             }
             refusedConnectLogged = false;
             if (proxyHandler.getConnectionCandidates(getAddressAsLong()).isEmpty()) {
-                logger.warn("[{}] No ESPHome proxy device available for connect", address);
+                if (noProxyLogged) {
+                    logger.debug("[{}] No ESPHome proxy device available for connect", address);
+                } else {
+                    // Once until a proxy is available: callers retry for as long as the ESPs are offline
+                    noProxyLogged = true;
+                    logger.warn("[{}] No ESPHome proxy device available for connect", address);
+                }
                 return false;
             }
+            noProxyLogged = false;
             connectPending = true;
             connectFailed = false;
             connectAttempts = 0;
@@ -447,7 +463,7 @@ public class ESPHomeBluetoothDevice extends BaseBluetoothDevice {
     }
 
     /**
-     * Sends the connect to the strongest candidate ESP that may have a free slot and has not failed during this
+     * Sends the connect to the first candidate ESP that may have a free slot and has not failed during this
      * connect. If every candidate is known to be full, looks again every {@link #SLOT_POLL_INTERVAL_MILLIS} up to
      * {@link #MAX_SLOT_POLLS} times, then fails the connect.
      */
@@ -515,6 +531,9 @@ public class ESPHomeBluetoothDevice extends BaseBluetoothDevice {
             ESPHomeHandler failedHandler = lockToHandler;
             if (!connectPending || connectionState != ConnectionState.CONNECTING || failedHandler == null) {
                 return false;
+            }
+            if (error != 0) {
+                proxyHandler.recordConnectFailure(getAddressAsLong(), failedHandler);
             }
             if (connectAttempts >= MAX_CONNECT_ATTEMPTS) {
                 return false;

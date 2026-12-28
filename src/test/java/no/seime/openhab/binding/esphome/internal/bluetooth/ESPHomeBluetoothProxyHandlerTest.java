@@ -78,6 +78,7 @@ public class ESPHomeBluetoothProxyHandlerTest {
         when(thing.getConfiguration())
                 .thenReturn(new Configuration(Map.of(BindingConstants.CONFIG_ENABLE_BLUETOOTH_PROXY, true)));
         when(handler.getThing()).thenReturn(thing);
+        when(handler.isBluetoothProxyStarted()).thenReturn(true);
         when(thingRegistry.get(thingUID)).thenReturn(thing);
         things.add(thing);
         return handler;
@@ -115,6 +116,95 @@ public class ESPHomeBluetoothProxyHandlerTest {
         proxy.updateDeviceLocation(ADDRESS, -97, espB);
 
         assertEquals(List.of(espA), candidateHandlers());
+    }
+
+    @Test
+    void espWithoutRunningProxyIsNoCandidate() {
+        proxy.updateDeviceLocation(ADDRESS, -50, espA);
+        proxy.updateDeviceLocation(ADDRESS, -75, espB);
+        when(espA.isBluetoothProxyStarted()).thenReturn(false);
+
+        // espB is more than the allowed spread weaker than espA, but the strongest of the usable ESPs
+        assertEquals(List.of(espB), candidateHandlers());
+
+        when(espB.isBluetoothProxyStarted()).thenReturn(false);
+        assertTrue(candidateHandlers().isEmpty());
+
+        when(espA.isBluetoothProxyStarted()).thenReturn(true);
+        assertEquals(List.of(espA), candidateHandlers());
+    }
+
+    private void failConnects(ESPHomeHandler esp, int times) {
+        for (int i = 0; i < times; i++) {
+            proxy.recordConnectFailure(ADDRESS, esp);
+        }
+    }
+
+    @Test
+    void repeatedlyFailingEspComesLastUntilThePenaltyIsOver() {
+        Instant start = Instant.parse("2026-12-27T20:00:00Z");
+        proxy.setClock(Clock.fixed(start, ZoneOffset.UTC));
+        proxy.updateDeviceLocation(ADDRESS, -50, espA);
+        proxy.updateDeviceLocation(ADDRESS, -55, espB);
+
+        failConnects(espA, ESPHomeBluetoothProxyHandler.MAX_CONNECT_FAILURES - 1);
+        assertEquals(List.of(espA, espB), candidateHandlers());
+
+        failConnects(espA, 1);
+        assertEquals(List.of(espB, espA), candidateHandlers());
+
+        proxy.setClock(Clock.fixed(start.plus(ESPHomeBluetoothProxyHandler.CONNECT_FAILURE_PENALTY), ZoneOffset.UTC));
+        assertEquals(List.of(espA, espB), candidateHandlers());
+
+        // Still failing: one more failure is enough
+        failConnects(espA, 1);
+        assertEquals(List.of(espB, espA), candidateHandlers());
+    }
+
+    @Test
+    void weakerEspTakesOverFromRepeatedlyFailingEsp() {
+        proxy.updateDeviceLocation(ADDRESS, -50, espA);
+        proxy.updateDeviceLocation(ADDRESS, -75, espB);
+        assertEquals(List.of(espA), candidateHandlers());
+
+        failConnects(espA, ESPHomeBluetoothProxyHandler.MAX_CONNECT_FAILURES);
+
+        assertEquals(List.of(espB, espA), candidateHandlers());
+    }
+
+    @Test
+    void onlyEspStaysACandidateWhenFailingRepeatedly() {
+        proxy.updateDeviceLocation(ADDRESS, -50, espA);
+
+        failConnects(espA, ESPHomeBluetoothProxyHandler.MAX_CONNECT_FAILURES);
+
+        assertEquals(List.of(espA), candidateHandlers());
+    }
+
+    @Test
+    void connectFailuresOnlyCountForTheDeviceThatFailed() {
+        long otherAddress = 0xE4850104259BL;
+        proxy.updateDeviceLocation(otherAddress, -50, espA);
+        proxy.updateDeviceLocation(otherAddress, -55, espB);
+
+        failConnects(espA, ESPHomeBluetoothProxyHandler.MAX_CONNECT_FAILURES);
+
+        assertEquals(List.of(espA, espB),
+                proxy.getConnectionCandidates(otherAddress).stream().map(ConnectionCandidate::handler).toList());
+    }
+
+    @Test
+    void successOrNewApiConnectionClearsConnectFailures() {
+        proxy.updateDeviceLocation(ADDRESS, -50, espA);
+        proxy.updateDeviceLocation(ADDRESS, -55, espB);
+
+        failConnects(espA, ESPHomeBluetoothProxyHandler.MAX_CONNECT_FAILURES);
+        proxy.recordConnectSuccess(ADDRESS, espA);
+        assertEquals(List.of(espA, espB), candidateHandlers());
+
+        failConnects(espA, ESPHomeBluetoothProxyHandler.MAX_CONNECT_FAILURES);
+        proxy.handleESPHomeHandlerDisconnected(espA, 2);
+        assertEquals(List.of(espA, espB), candidateHandlers());
     }
 
     @Test

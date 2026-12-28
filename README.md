@@ -407,12 +407,13 @@ for other Bluetooth devices such as BTHome sensors, Shelly BLU, Airthings etc.
 See https://www.openhab.org/addons/bindings/bluetooth/ for a list of OH supported devices.
 
 Both advertisement-only devices (beacons, BTHome sensors, ...) and connectable GATT devices are supported. For
-connectable devices the binding picks the proxy with the strongest RSSI for the target device that has a free
+connectable devices the binding picks the online proxy with the strongest RSSI for the target device that has a free
 connection slot (proxies within 10 dB of the strongest are considered), and locks the connection to that proxy for its
 whole lifetime, so RSSI fluctuations on other proxies will not cause the connection to hop between ESPs mid-session.
 If a proxy refuses the connection or cannot reach the device, the next proxy is tried; if all are full, the binding
-waits up to 20 seconds for a free slot. If the chosen proxy goes offline, the BLE device is notified so the child
-handler can attempt to reconnect via another proxy.
+waits up to 20 seconds for a free slot. A proxy that failed three times in a row to connect to a device is only tried
+after the others for the next five minutes, or until it reconnects to openHAB. If the chosen proxy goes offline, the
+BLE device is notified so the child handler can attempt to reconnect via another proxy.
 
 The Bluetooth proxy bridge is configured via the Bluetooth binding in MainUI (or via `.things` file configuration).
 

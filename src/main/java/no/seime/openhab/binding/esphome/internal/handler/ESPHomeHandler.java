@@ -131,7 +131,8 @@ public class ESPHomeHandler extends BaseThingHandler
     private String interrogatedCompilationTime;
     @Nullable
     private String pendingCompilationTime;
-    private boolean bluetoothProxyStarted = false;
+    // Written under connectionStateLock; volatile so the Bluetooth proxy can read it while holding its own locks
+    private volatile boolean bluetoothProxyStarted = false;
 
     /** ESPHome {@code BluetoothProxyFeature::FEATURE_ACTIVE_CONNECTIONS} (bluetooth_proxy.h). */
     static final int BLUETOOTH_PROXY_FEATURE_ACTIVE_CONNECTIONS = 1 << 1;
@@ -1274,9 +1275,7 @@ public class ESPHomeHandler extends BaseThingHandler
      * @return true if advertisements are subscribed on the current connection
      */
     public boolean isBluetoothProxyStarted() {
-        synchronized (connectionStateLock) {
-            return bluetoothProxyStarted;
-        }
+        return bluetoothProxyStarted;
     }
 
     /**
