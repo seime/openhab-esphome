@@ -2,7 +2,6 @@ package no.seime.openhab.binding.esphome.devicetest;
 
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -12,9 +11,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.io.File;
+import java.util.List;
 import java.util.Optional;
-import java.util.Set;
-import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.Test;
 import org.openhab.core.audio.AudioSink;
@@ -43,8 +41,6 @@ public class MediaPlayerDeviceTest extends AbstractESPHomeDeviceTest {
 
         assertEquals(9, thingHandler.getDynamicChannels().size());
 
-        Set<String> channelIds = thingHandler.getDynamicChannels().stream().map(channel -> channel.getUID().getId())
-                .collect(Collectors.toSet());
         ChannelUID playerChannel = findChannelByAcceptedItemType(CoreItemFactory.PLAYER).getUID();
         ChannelUID stateChannel = findChannelByField("state").getUID();
         ChannelUID volumeChannel = findChannelByField("volume").getUID();
@@ -53,13 +49,10 @@ public class MediaPlayerDeviceTest extends AbstractESPHomeDeviceTest {
         ChannelUID muteChannel = findChannelByField("mute").getUID();
         ChannelUID repeatChannel = findChannelByField("repeat").getUID();
 
-        assertTrue(channelIds.contains(playerChannel.getId()));
-        assertTrue(channelIds.contains(stateChannel.getId()));
-        assertTrue(channelIds.contains(volumeChannel.getId()));
-        assertTrue(channelIds.contains(powerChannel.getId()));
-        assertTrue(channelIds.contains(clearPlaylistChannel.getId()));
-        assertTrue(channelIds.contains(muteChannel.getId()));
-        assertTrue(channelIds.contains(repeatChannel.getId()));
+        assertEquals("player", playerChannel.getId());
+        for (String field : List.of("state", "volume", "power", "clear_playlist", "mute", "repeat")) {
+            assertEquals("player_mediaplayer#" + field, findChannelByField(field).getUID().getId());
+        }
 
         verify(thingHandlerCallback, timeout(2000)).stateUpdated(eq(stateChannel), eq(StringType.valueOf("IDLE")));
         verify(thingHandlerCallback, timeout(2000)).stateUpdated(eq(volumeChannel), eq(new PercentType(25)));

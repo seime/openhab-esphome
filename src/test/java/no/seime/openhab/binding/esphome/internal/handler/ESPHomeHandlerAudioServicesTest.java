@@ -30,6 +30,7 @@ import java.util.Arrays;
 import java.util.Dictionary;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
@@ -84,6 +85,7 @@ import com.jano7.executor.KeySequentialExecutor;
 
 import io.esphome.api.DeviceInfoResponse;
 import io.esphome.api.ListEntitiesDoneResponse;
+import io.esphome.api.ListEntitiesFanResponse;
 import io.esphome.api.ListEntitiesMediaPlayerResponse;
 import io.esphome.api.MediaPlayerCommand;
 import io.esphome.api.MediaPlayerCommandRequest;
@@ -222,6 +224,80 @@ class ESPHomeHandlerAudioServicesTest {
 
         verify(bundleContext, times(2)).registerService(eq(AudioSink.class), any(AudioSink.class),
                 any(Dictionary.class));
+    }
+
+    @Test
+    void createsIdsFromTheNameWithoutObjectId() throws Exception {
+        List<String> sinkIds = connectMediaPlayers(mediaPlayer(11, "", "Media Player"));
+
+        assertEquals(List.of("media_player", "media_player_mediaplayer#volume", "media_player_mediaplayer#state"),
+                entityChannelIds());
+        assertEquals(List.of("esphome:device:device:sink:media_player"), sinkIds);
+    }
+
+    @Test
+    void prefersObjectIdOverTheName() throws Exception {
+        List<String> sinkIds = connectMediaPlayers(mediaPlayer(11, "speaker_one", "Media Player"));
+
+        assertEquals(List.of("speaker_one", "speaker_one_mediaplayer#volume", "speaker_one_mediaplayer#state"),
+                entityChannelIds());
+        assertEquals(List.of("esphome:device:device:sink:speaker_one"), sinkIds);
+    }
+
+    @Test
+    void keepsIdsOfMediaPlayerWithoutObjectIdAndName() throws Exception {
+        List<String> sinkIds = connectMediaPlayers(mediaPlayer(11, "", ""));
+
+        assertEquals(List.of("none", "none_mediaplayer#volume", "none_mediaplayer#state"), entityChannelIds());
+        assertEquals(List.of("esphome:device:device:sink"), sinkIds);
+    }
+
+    @Test
+    void createsDistinctIdsForMediaPlayersWithoutObjectId() throws Exception {
+        List<String> sinkIds = connectMediaPlayers(mediaPlayer(11, "", "Speaker One"),
+                mediaPlayer(12, "", "Speaker Two"));
+
+        assertEquals(List.of("speaker_one", "speaker_one_mediaplayer#volume", "speaker_one_mediaplayer#state",
+                "speaker_two", "speaker_two_mediaplayer#volume", "speaker_two_mediaplayer#state"), entityChannelIds());
+        assertEquals(Set.of("esphome:device:device:sink:speaker_one", "esphome:device:device:sink:speaker_two"),
+                Set.copyOf(sinkIds));
+    }
+
+    @Test
+    void createsDistinctChannelsForFanAndMediaPlayerWithTheSameName() throws Exception {
+        invokeHandleConnected(ListEntitiesFanResponse.newBuilder().setKey(10).setName("Speaker").build());
+        // no player channel
+        List<String> sinkIds = connectMediaPlayers(mediaPlayer(11, "", "Speaker").toBuilder()
+                .setFeatureFlags(MediaPlayerFeature.VOLUME_SET.getFlag()).build());
+
+        assertEquals(List.of("speaker#state", "speaker#volume", "speaker_mediaplayer#state"), entityChannelIds());
+        assertEquals(List.of("esphome:device:device:sink:speaker"), sinkIds);
+    }
+
+    private ListEntitiesMediaPlayerResponse mediaPlayer(int key, String objectId, String name) {
+        return ListEntitiesMediaPlayerResponse.newBuilder().setKey(key).setObjectId(objectId).setName(name)
+                .setFeatureFlags(MediaPlayerFeature.PLAY.getFlag() | MediaPlayerFeature.VOLUME_SET.getFlag())
+                .addSupportedFormats(MediaPlayerSupportedFormat.newBuilder().setFormat("FLAC").build()).build();
+    }
+
+    /**
+     * @return the ids of the registered audio sinks
+     */
+    private List<String> connectMediaPlayers(ListEntitiesMediaPlayerResponse... mediaPlayers) throws Exception {
+        ArgumentCaptor<AudioSink> sinks = ArgumentCaptor.forClass(AudioSink.class);
+        when(bundleContext.registerService(eq(AudioSink.class), sinks.capture(), any(Dictionary.class)))
+                .thenReturn(audioSinkRegistration);
+        for (ListEntitiesMediaPlayerResponse mediaPlayer : mediaPlayers) {
+            invokeHandleConnected(mediaPlayer);
+        }
+        invokeHandleConnected(ListEntitiesDoneResponse.getDefaultInstance());
+        return sinks.getAllValues().stream().map(AudioSink::getId).toList();
+    }
+
+    private List<String> entityChannelIds() {
+        return handler.getDynamicChannels().stream()
+                .filter(c -> c.getConfiguration().containsKey(BindingConstants.CHANNEL_CONFIGURATION_ENTITY_KEY))
+                .map(c -> c.getUID().getId()).toList();
     }
 
     @Test
@@ -1063,6 +1139,22 @@ class ESPHomeHandlerAudioServicesTest {
         invokeHandleConnected(ListEntitiesDoneResponse.getDefaultInstance());
 
         assertTrue(sink.getValue().getId().endsWith(":z_announce"));
+    }
+
+    @Test
+    void repliesOnTheFirstMediaPlayerByNameWithoutObjectId() throws Exception {
+        DialogProvider provider = voiceDialogProvider();
+        ArgumentCaptor<AudioSink> sink = ArgumentCaptor.forClass(AudioSink.class);
+        when(provider.startDialog(sink.capture(), any(), any(), any(), any())).thenReturn(() -> {
+        });
+        when(bundleContext.registerService(eq(AudioSource.class), any(AudioSource.class), any(Dictionary.class)))
+                .thenReturn(audioSourceRegistration);
+
+        invokeHandleConnected(voiceAssistantDeviceInfo());
+        // the lower key comes first in the map
+        connectMediaPlayers(mediaPlayer(11, "", "Speaker Two"), mediaPlayer(12, "", "Speaker One"));
+
+        assertTrue(sink.getValue().getId().endsWith(":speaker_one"));
     }
 
     @Test
