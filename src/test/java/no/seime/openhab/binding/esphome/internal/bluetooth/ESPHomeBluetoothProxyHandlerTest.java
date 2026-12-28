@@ -42,7 +42,7 @@ import no.seime.openhab.binding.esphome.internal.handler.ESPHomeHandler;
 
 public class ESPHomeBluetoothProxyHandlerTest {
 
-    private static final long ADDRESS = 0xE48501042595L;
+    private static final long ADDRESS = 0x00005E005301L;
 
     private final ThingRegistry thingRegistry = mock(ThingRegistry.class);
     private final Bridge bridge = mock(Bridge.class);
@@ -78,6 +78,7 @@ public class ESPHomeBluetoothProxyHandlerTest {
         when(thing.getConfiguration())
                 .thenReturn(new Configuration(Map.of(BindingConstants.CONFIG_ENABLE_BLUETOOTH_PROXY, true)));
         when(handler.getThing()).thenReturn(thing);
+        when(handler.isBluetoothProxyStarted()).thenReturn(true);
         when(thingRegistry.get(thingUID)).thenReturn(thing);
         things.add(thing);
         return handler;
@@ -115,6 +116,119 @@ public class ESPHomeBluetoothProxyHandlerTest {
         proxy.updateDeviceLocation(ADDRESS, -97, espB);
 
         assertEquals(List.of(espA), candidateHandlers());
+    }
+
+    @Test
+    void espWithoutRunningProxyIsNoCandidate() {
+        proxy.updateDeviceLocation(ADDRESS, -50, espA);
+        proxy.updateDeviceLocation(ADDRESS, -75, espB);
+        when(espA.isBluetoothProxyStarted()).thenReturn(false);
+
+        // espB is more than the allowed spread weaker than espA, but the strongest of the usable ESPs
+        assertEquals(List.of(espB), candidateHandlers());
+
+        when(espB.isBluetoothProxyStarted()).thenReturn(false);
+        assertTrue(candidateHandlers().isEmpty());
+
+        when(espA.isBluetoothProxyStarted()).thenReturn(true);
+        assertEquals(List.of(espA), candidateHandlers());
+    }
+
+    private void failConnects(ESPHomeHandler esp, int times) {
+        for (int i = 0; i < times; i++) {
+            proxy.recordConnectFailure(ADDRESS, esp, esp.getConnectionGeneration());
+        }
+    }
+
+    @Test
+    void repeatedlyFailingEspComesLastUntilThePenaltyIsOver() {
+        Instant start = Instant.parse("2026-12-27T20:00:00Z");
+        proxy.setClock(Clock.fixed(start, ZoneOffset.UTC));
+        proxy.updateDeviceLocation(ADDRESS, -50, espA);
+        proxy.updateDeviceLocation(ADDRESS, -55, espB);
+
+        failConnects(espA, ESPHomeBluetoothProxyHandler.MAX_CONNECT_FAILURES - 1);
+        assertEquals(List.of(espA, espB), candidateHandlers());
+
+        failConnects(espA, 1);
+        assertEquals(List.of(espB, espA), candidateHandlers());
+
+        proxy.setClock(Clock.fixed(start.plus(ESPHomeBluetoothProxyHandler.CONNECT_FAILURE_PENALTY), ZoneOffset.UTC));
+        assertEquals(List.of(espA, espB), candidateHandlers());
+
+        // Still failing: one more failure is enough
+        failConnects(espA, 1);
+        assertEquals(List.of(espB, espA), candidateHandlers());
+    }
+
+    @Test
+    void weakerEspTakesOverFromRepeatedlyFailingEsp() {
+        proxy.updateDeviceLocation(ADDRESS, -50, espA);
+        proxy.updateDeviceLocation(ADDRESS, -75, espB);
+        assertEquals(List.of(espA), candidateHandlers());
+
+        failConnects(espA, ESPHomeBluetoothProxyHandler.MAX_CONNECT_FAILURES);
+
+        assertEquals(List.of(espB, espA), candidateHandlers());
+    }
+
+    @Test
+    void onlyEspStaysACandidateWhenFailingRepeatedly() {
+        proxy.updateDeviceLocation(ADDRESS, -50, espA);
+
+        failConnects(espA, ESPHomeBluetoothProxyHandler.MAX_CONNECT_FAILURES);
+
+        assertEquals(List.of(espA), candidateHandlers());
+    }
+
+    @Test
+    void connectFailuresOnlyCountForTheDeviceThatFailed() {
+        long otherAddress = 0x112233445566L;
+        proxy.updateDeviceLocation(otherAddress, -50, espA);
+        proxy.updateDeviceLocation(otherAddress, -55, espB);
+
+        failConnects(espA, ESPHomeBluetoothProxyHandler.MAX_CONNECT_FAILURES);
+
+        assertEquals(List.of(espA, espB),
+                proxy.getConnectionCandidates(otherAddress).stream().map(ConnectionCandidate::handler).toList());
+    }
+
+    @Test
+    void successOrNewApiConnectionClearsConnectFailures() {
+        proxy.updateDeviceLocation(ADDRESS, -50, espA);
+        proxy.updateDeviceLocation(ADDRESS, -55, espB);
+
+        failConnects(espA, ESPHomeBluetoothProxyHandler.MAX_CONNECT_FAILURES);
+        proxy.recordConnectSuccess(ADDRESS, espA);
+        assertEquals(List.of(espA, espB), candidateHandlers());
+
+        failConnects(espA, ESPHomeBluetoothProxyHandler.MAX_CONNECT_FAILURES);
+        proxy.handleESPHomeHandlerDisconnected(espA, 2);
+        assertEquals(List.of(espA, espB), candidateHandlers());
+    }
+
+    @Test
+    void connectFailuresEndWithTheApiConnectionEvenBeforeItsCleanup() {
+        proxy.updateDeviceLocation(ADDRESS, -50, espA);
+        proxy.updateDeviceLocation(ADDRESS, -55, espB);
+        when(espA.getConnectionGeneration()).thenReturn(1L);
+        failConnects(espA, ESPHomeBluetoothProxyHandler.MAX_CONNECT_FAILURES);
+        assertEquals(List.of(espB, espA), candidateHandlers());
+
+        // espA lost the connection (generation 2) and reconnected (3) before the cleanup ran
+        when(espA.getConnectionGeneration()).thenReturn(3L);
+        assertEquals(List.of(espA, espB), candidateHandlers());
+
+        // a connect sent on the lost connection does not count, new failures are counted from zero
+        proxy.recordConnectFailure(ADDRESS, espA, 1);
+        failConnects(espA, ESPHomeBluetoothProxyHandler.MAX_CONNECT_FAILURES - 1);
+        assertEquals(List.of(espA, espB), candidateHandlers());
+        failConnects(espA, 1);
+        assertEquals(List.of(espB, espA), candidateHandlers());
+
+        // the late cleanup keeps what belongs to the new connection
+        proxy.handleESPHomeHandlerDisconnected(espA, 2);
+        assertEquals(List.of(espB, espA), candidateHandlers());
     }
 
     @Test
@@ -159,7 +273,7 @@ public class ESPHomeBluetoothProxyHandlerTest {
         ESPHomeBluetoothDevice device = proxy.getDevice(BluetoothAddressUtil.createAddress(ADDRESS));
         assertTrue(device.connect());
         device.handleConnectionsMessage(BluetoothDeviceConnectionResponse.newBuilder().setAddress(ADDRESS)
-                .setConnected(true).setMtu(23).build());
+                .setConnected(true).setMtu(23).build(), espA);
         assertEquals(ConnectionState.CONNECTED, device.getConnectionState());
         // while bound to espA, a connect is refused
         assertFalse(device.connect());
@@ -215,7 +329,7 @@ public class ESPHomeBluetoothProxyHandlerTest {
         ESPHomeBluetoothDevice device = proxy.getDevice(BluetoothAddressUtil.createAddress(ADDRESS));
         assertTrue(device.connect());
         device.handleConnectionsMessage(BluetoothDeviceConnectionResponse.newBuilder().setAddress(ADDRESS)
-                .setConnected(true).setMtu(23).build());
+                .setConnected(true).setMtu(23).build(), esp);
         assertEquals(ConnectionState.CONNECTED, device.getConnectionState());
         return device;
     }
@@ -251,7 +365,7 @@ public class ESPHomeBluetoothProxyHandlerTest {
         proxy.updateDeviceLocation(ADDRESS, -75, espB);
         proxy.handleBluetoothMessage(BluetoothConnectionsFreeResponse.newBuilder().setFree(2).setLimit(3)
                 .addAllocated(ADDRESS).addAllocated(0).addAllocated(0).build(), espA);
-        bluetoothThing("bluetooth:duofresh:proxy:wc", "E4:85:01:04:25:95");
+        bluetoothThing("bluetooth:duofresh:proxy:wc", "00:00:5E:00:53:01");
 
         ProxyStatusSnapshot snapshot = proxy.getStatusSnapshot();
 
@@ -260,14 +374,14 @@ public class ESPHomeBluetoothProxyHandlerTest {
                 .findFirst().orElseThrow();
         assertEquals(2, a.freeSlots());
         assertEquals(3, a.slotLimit());
-        assertEquals(List.of("E4:85:01:04:25:95"), a.allocated(), "empty slots (address 0) are left out");
+        assertEquals(List.of("00:00:5E:00:53:01"), a.allocated(), "empty slots (address 0) are left out");
         assertEquals(1, a.devicesHeard());
         ProxyStatusSnapshot.EspStatus c = snapshot.esps().stream().filter(e -> e.uid().equals("esphome:device:c"))
                 .findFirst().orElseThrow();
         assertEquals(ConnectionCandidate.UNKNOWN_FREE_SLOTS, c.freeSlots());
 
         ProxyStatusSnapshot.DeviceStatus device = snapshot.devices().get(0);
-        assertEquals("E4:85:01:04:25:95", device.address());
+        assertEquals("00:00:5E:00:53:01", device.address());
         assertEquals("bluetooth:duofresh:proxy:wc", device.thingUid());
         assertEquals("Geberit WC", device.thingLabel());
         assertEquals(List.of(-60, -75), device.sightings().stream().map(ProxyStatusSnapshot.Sighting::rssi).toList());

@@ -63,7 +63,7 @@ public class ESPHomeBluetoothDeviceTest {
         when(proxyHandler.getScheduler()).thenReturn(scheduler);
         espA = mockEspHandler("esphome:device:a");
         espB = mockEspHandler("esphome:device:b");
-        device = new ESPHomeBluetoothDevice(proxyHandler, new BluetoothAddress("F4:60:77:6D:66:1A"));
+        device = new ESPHomeBluetoothDevice(proxyHandler, new BluetoothAddress("00:00:5E:00:53:03"));
         device.addListener(new RecordingListener());
     }
 
@@ -72,6 +72,7 @@ public class ESPHomeBluetoothDeviceTest {
         Thing thing = mock(Thing.class);
         when(thing.getUID()).thenReturn(new ThingUID(uid));
         when(handler.getThing()).thenReturn(thing);
+        when(handler.isBluetoothProxyStarted()).thenReturn(true);
         return handler;
     }
 
@@ -85,9 +86,9 @@ public class ESPHomeBluetoothDeviceTest {
         when(proxyHandler.getConnectionCandidates(anyLong())).thenReturn(list);
     }
 
-    private void refuseConnect(int error) {
+    private void refuseConnect(ESPHomeHandler esp, int error) {
         device.handleConnectionsMessage(BluetoothDeviceConnectionResponse.newBuilder()
-                .setAddress(device.getAddressAsLong()).setConnected(false).setError(error).build());
+                .setAddress(device.getAddressAsLong()).setConnected(false).setError(error).build(), esp);
     }
 
     private static boolean isConnectRequest(GeneratedMessage message) {
@@ -99,7 +100,7 @@ public class ESPHomeBluetoothDeviceTest {
         candidates(esp);
         assertTrue(device.connect());
         device.handleConnectionsMessage(BluetoothDeviceConnectionResponse.newBuilder()
-                .setAddress(device.getAddressAsLong()).setConnected(true).setMtu(247).build());
+                .setAddress(device.getAddressAsLong()).setConnected(true).setMtu(247).build(), esp);
     }
 
     @Test
@@ -116,6 +117,14 @@ public class ESPHomeBluetoothDeviceTest {
         assertEquals(ConnectionState.CONNECTED, device.getConnectionState());
         assertFalse(notifiedStates.contains(ConnectionState.DISCOVERING),
                 "DISCOVERING must not be reported for GATT service discovery: " + notifiedStates);
+    }
+
+    @Test
+    void connectIsRecordedAsSuccess() {
+        connectVia(espA);
+
+        verify(proxyHandler).recordConnectSuccess(device.getAddressAsLong(), espA);
+        verify(proxyHandler, never()).recordConnectFailure(anyLong(), any(), anyLong());
     }
 
     @Test
@@ -145,7 +154,7 @@ public class ESPHomeBluetoothDeviceTest {
         connectVia(espA);
         device.disconnect();
         device.handleConnectionsMessage(BluetoothDeviceConnectionResponse.newBuilder()
-                .setAddress(device.getAddressAsLong()).setConnected(false).build());
+                .setAddress(device.getAddressAsLong()).setConnected(false).build(), espA);
         assertEquals(ConnectionState.DISCONNECTED, device.getConnectionState());
 
         candidates(espB);
@@ -221,6 +230,7 @@ public class ESPHomeBluetoothDeviceTest {
         assertEquals(ConnectionState.DISCONNECTED, notifiedStates.get(notifiedStates.size() - 1));
         verify(espA).sendBluetoothCommand(argThat(ESPHomeBluetoothDeviceTest::isDisconnectRequest));
         verify(proxyHandler).unlinkDevice(device);
+        verify(proxyHandler).recordConnectFailure(device.getAddressAsLong(), espA, 0);
 
         // No longer bound, so the next attempt may use another ESP.
         candidates(espB);
@@ -351,9 +361,10 @@ public class ESPHomeBluetoothDeviceTest {
             return null;
         }).when(proxyHandler).markNoFreeConnectionSlot(espA);
 
-        refuseConnect(0);
+        refuseConnect(espA, 0);
 
         verify(proxyHandler).markNoFreeConnectionSlot(espA);
+        verify(proxyHandler, never()).recordConnectFailure(anyLong(), any(), anyLong());
         verify(espB).sendBluetoothCommand(argThat(ESPHomeBluetoothDeviceTest::isConnectRequest));
         assertEquals(ConnectionState.CONNECTING, device.getConnectionState());
         assertFalse(notifiedStates.contains(ConnectionState.DISCONNECTED), "failover must not report DISCONNECTED");
@@ -364,10 +375,64 @@ public class ESPHomeBluetoothDeviceTest {
         candidates(espA, espB);
         assertTrue(device.connect());
 
-        refuseConnect(133);
+        refuseConnect(espA, 133);
 
         verify(proxyHandler, never()).markNoFreeConnectionSlot(any());
+        verify(proxyHandler).recordConnectFailure(device.getAddressAsLong(), espA, 0);
         verify(espB).sendBluetoothCommand(argThat(ESPHomeBluetoothDeviceTest::isConnectRequest));
+    }
+
+    @Test
+    void lateAnswerFromAnEspGivenUpOnIsIgnored() {
+        candidates(espA, espB);
+        assertTrue(device.connect());
+        refuseConnect(espA, 133);
+
+        // now connecting via espB
+        refuseConnect(espA, 133);
+        device.handleConnectionsMessage(BluetoothDeviceConnectionResponse.newBuilder()
+                .setAddress(device.getAddressAsLong()).setConnected(true).setMtu(23).build(), espA);
+
+        assertEquals(ConnectionState.CONNECTING, device.getConnectionState());
+        verify(proxyHandler, never()).recordConnectFailure(anyLong(), eq(espB), anyLong());
+        verify(proxyHandler, never()).recordConnectSuccess(anyLong(), any());
+        verify(scheduledFutures.get(1), never()).cancel(false);
+    }
+
+    @Test
+    void answerAfterTheTimeoutDoesNotConnectAReleasedDevice() {
+        candidates(espA);
+        assertTrue(device.connect());
+        fireLastTimeout();
+
+        device.handleConnectionsMessage(BluetoothDeviceConnectionResponse.newBuilder()
+                .setAddress(device.getAddressAsLong()).setConnected(true).setMtu(23).build(), espA);
+
+        assertEquals(ConnectionState.DISCONNECTED, device.getConnectionState());
+        verify(proxyHandler, never()).recordConnectSuccess(anyLong(), any());
+    }
+
+    @Test
+    void timeoutAfterTheAnswerIsNotRecordedAsFailure() {
+        connectVia(espA);
+
+        scheduledTimeouts.get(0).run();
+
+        verify(proxyHandler, never()).recordConnectFailure(anyLong(), any(), anyLong());
+    }
+
+    @Test
+    void espThatWentOfflineBeforeItWasLinkedIsSkipped() {
+        candidates(espA, espB);
+        when(espA.isBluetoothProxyStarted()).thenReturn(false);
+
+        assertTrue(device.connect());
+
+        verify(espA, never()).sendBluetoothCommand(any(GeneratedMessage.class));
+        verify(proxyHandler).unlinkDevice(device);
+        verify(proxyHandler, never()).recordConnectFailure(anyLong(), any(), anyLong());
+        verify(espB).sendBluetoothCommand(argThat(ESPHomeBluetoothDeviceTest::isConnectRequest));
+        assertEquals(List.of(ESPHomeBluetoothDevice.DEFAULT_STATE_TIMEOUT_MILLIS), scheduledDelaysMillis);
     }
 
     @Test
@@ -411,12 +476,14 @@ public class ESPHomeBluetoothDeviceTest {
         candidates(espA, espB, espC, espD);
         assertTrue(device.connect());
 
-        for (int i = 0; i < ESPHomeBluetoothDevice.MAX_CONNECT_ATTEMPTS; i++) {
-            refuseConnect(133);
+        for (ESPHomeHandler esp : List.of(espA, espB, espC)) {
+            refuseConnect(esp, 133);
         }
 
         assertEquals(ConnectionState.DISCONNECTED, device.getConnectionState());
         verify(espD, never()).sendBluetoothCommand(any(GeneratedMessage.class));
+        // The last failure counts too, although no other ESP is tried
+        verify(proxyHandler).recordConnectFailure(device.getAddressAsLong(), espC, 0);
         assertFalse(device.awaitConnection(10, TimeUnit.SECONDS));
     }
 
@@ -424,7 +491,7 @@ public class ESPHomeBluetoothDeviceTest {
     void awaitConnectionReturnsEarlyWhenConnectIsRefusedFinally() throws InterruptedException {
         candidates(espA);
         assertTrue(device.connect());
-        refuseConnect(133);
+        refuseConnect(espA, 133);
         // espA failed and is the only candidate: the connect waits for slot polls; let them run out
         for (int i = 0; i < ESPHomeBluetoothDevice.MAX_SLOT_POLLS; i++) {
             fireLastTimeout();
@@ -467,11 +534,11 @@ public class ESPHomeBluetoothDeviceTest {
         String address = device.getAddress().toString();
 
         device.connect();
-        refuseConnect(0);
+        refuseConnect(espA, 0);
         device.handleConnectionsMessage(BluetoothDeviceConnectionResponse.newBuilder()
-                .setAddress(device.getAddressAsLong()).setConnected(true).setMtu(23).build());
+                .setAddress(device.getAddressAsLong()).setConnected(true).setMtu(23).build(), espB);
         device.disconnect();
-        refuseConnect(0);
+        refuseConnect(espB, 0);
 
         var order = inOrder(proxyHandler);
         order.verify(proxyHandler).recordConnectionEvent(address, espA, EventType.CONNECTING, "attempt 1");

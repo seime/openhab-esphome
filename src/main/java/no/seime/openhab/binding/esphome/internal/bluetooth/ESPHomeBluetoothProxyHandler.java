@@ -92,6 +92,14 @@ public class ESPHomeBluetoothProxyHandler extends AbstractBluetoothBridgeHandler
      */
     static final Duration FULL_STATE_VALIDITY = Duration.ofSeconds(30);
 
+    /** After this many failed connects in a row to a device, an ESPHome device is only tried after the others. */
+    static final int MAX_CONNECT_FAILURES = 3;
+    /** How long after its last failed connect to a device an ESPHome device is only tried after the others. */
+    static final Duration CONNECT_FAILURE_PENALTY = Duration.ofMinutes(5);
+
+    /** Failed connects in a row per Bluetooth device and ESPHome device, since the ESP's API connection was made. */
+    private final Map<ConnectPath, ConnectFailures> connectFailures = new ConcurrentHashMap<>();
+
     /** Last known free connection slots per ESPHome device. */
     private final Map<ThingUID, ConnectionSlots> connectionSlots = new ConcurrentHashMap<>();
 
@@ -292,6 +300,8 @@ public class ESPHomeBluetoothProxyHandler extends AbstractBluetoothBridgeHandler
             connectionSlots.remove(handler.getThing().getUID());
             scannerStates.remove(handler.getThing().getUID());
         }
+        connectFailures.entrySet().removeIf(entry -> entry.getKey().esp().equals(handler.getThing().getUID())
+                && entry.getValue().generation() <= upToGeneration);
         List<Long> lostAddresses = deviceLinks.entrySet().stream().filter(
                 entry -> entry.getValue().handler() == handler && entry.getValue().generation() <= upToGeneration)
                 .map(Map.Entry::getKey).toList();
@@ -402,7 +412,7 @@ public class ESPHomeBluetoothProxyHandler extends AbstractBluetoothBridgeHandler
             });
             handleRawAdvertisement(rawAdvertisementsResponse, handler);
         } else if (message instanceof BluetoothDeviceConnectionResponse rsp) {
-            routeToDevice(rsp.getAddress(), "connection", device -> device.handleConnectionsMessage(rsp));
+            routeToDevice(rsp.getAddress(), "connection", device -> device.handleConnectionsMessage(rsp, handler));
         } else if (message instanceof BluetoothGATTGetServicesResponse rsp) {
             routeToDevice(rsp.getAddress(), "gatt services", device -> device.handleGattServicesMessage(rsp));
         } else if (message instanceof BluetoothGATTGetServicesDoneResponse rsp) {
@@ -548,9 +558,12 @@ public class ESPHomeBluetoothProxyHandler extends AbstractBluetoothBridgeHandler
     }
 
     /**
-     * Returns the ESPHome devices that may connect to a Bluetooth device, strongest signal first: devices that heard
-     * the device recently, at most {@link #MAX_RSSI_SPREAD_DB} weaker than the strongest and not weaker than
-     * {@link #MIN_CANDIDATE_RSSI_DBM} (the strongest is always included).
+     * Returns the ESPHome devices that may connect to a Bluetooth device, strongest signal first: devices with a
+     * running Bluetooth proxy that heard the device recently, at most {@link #MAX_RSSI_SPREAD_DB} weaker than the
+     * strongest and not weaker than {@link #MIN_CANDIDATE_RSSI_DBM} (the strongest is always included).
+     * <p>
+     * ESPHome devices that repeatedly failed to connect to the device come last, and are left out when finding the
+     * strongest of the others, so a weaker one can take over from an ESP that hears the device well but cannot connect.
      *
      * @param address the Bluetooth device address
      * @return the candidates with their free connection slots, possibly empty
@@ -561,26 +574,91 @@ public class ESPHomeBluetoothProxyHandler extends AbstractBluetoothBridgeHandler
             return List.of();
         }
         Instant now = clock.instant();
-        List<DeviceAndRSSI> sightings = new ArrayList<>(deviceAndRSSIS);
+        // Sightings outlive the API connection, so leave out ESPs that are offline or not subscribed yet
+        List<DeviceAndRSSI> sightings = deviceAndRSSIS.stream().filter(e -> {
+            ESPHomeHandler handler = getESPHomeHandler(e.device());
+            return handler != null && handler.isBluetoothProxyStarted();
+        }).toList();
         List<DeviceAndRSSI> recent = sightings.stream()
                 .filter(e -> Duration.between(e.lastSeen(), now).compareTo(MAX_RSSI_AGE) <= 0).toList();
         if (!recent.isEmpty()) {
             sightings = recent;
         }
-        int best = sightings.get(0).rssi();
+        Set<DeviceAndRSSI> selected = new LinkedHashSet<>(withinRssiSpread(
+                sightings.stream().filter(e -> !isFailingRepeatedly(address, e.device(), now)).toList()));
+        selected.addAll(withinRssiSpread(sightings));
+
         List<ConnectionCandidate> candidates = new ArrayList<>();
-        for (DeviceAndRSSI sighting : sightings) {
-            boolean strongest = candidates.isEmpty();
-            if (!strongest
-                    && (sighting.rssi() < best - MAX_RSSI_SPREAD_DB || sighting.rssi() < MIN_CANDIDATE_RSSI_DBM)) {
-                continue;
-            }
-            Thing esphomeThing = thingRegistry.get(sighting.device());
-            if (esphomeThing != null && esphomeThing.getHandler() instanceof ESPHomeHandler handler) {
+        for (DeviceAndRSSI sighting : selected) {
+            ESPHomeHandler handler = getESPHomeHandler(sighting.device());
+            if (handler != null) {
                 candidates.add(new ConnectionCandidate(handler, sighting.rssi(), freeSlots(sighting.device(), now)));
             }
         }
         return candidates;
+    }
+
+    /**
+     * @param sightings sightings of one Bluetooth device, strongest first
+     * @return the strongest sighting and those close enough to it, strongest first
+     */
+    private static List<DeviceAndRSSI> withinRssiSpread(List<DeviceAndRSSI> sightings) {
+        if (sightings.isEmpty()) {
+            return List.of();
+        }
+        DeviceAndRSSI strongest = sightings.get(0);
+        int weakestAllowed = Math.max(strongest.rssi() - MAX_RSSI_SPREAD_DB, MIN_CANDIDATE_RSSI_DBM);
+        return sightings.stream().filter(e -> e.equals(strongest) || e.rssi() >= weakestAllowed).toList();
+    }
+
+    private @Nullable ESPHomeHandler getESPHomeHandler(ThingUID device) {
+        Thing thing = thingRegistry.get(device);
+        return thing != null && thing.getHandler() instanceof ESPHomeHandler handler ? handler : null;
+    }
+
+    private boolean isFailingRepeatedly(long address, ThingUID device, Instant now) {
+        ConnectFailures failures = connectFailures.get(new ConnectPath(address, device));
+        ESPHomeHandler handler = getESPHomeHandler(device);
+        // Failures on an earlier API connection don't count, even before they are cleaned up: the ESP may have been
+        // restarted since, which clears a stuck Bluetooth stack
+        return failures != null && handler != null && failures.generation() == handler.getConnectionGeneration()
+                && failures.count() >= MAX_CONNECT_FAILURES
+                && Duration.between(failures.last(), now).compareTo(CONNECT_FAILURE_PENALTY) < 0;
+    }
+
+    /**
+     * Records that an ESPHome device failed to connect to a Bluetooth device, or did not answer the connect. Not to be
+     * used when it refused for lack of a free slot, see {@link #markNoFreeConnectionSlot}.
+     *
+     * @param address the Bluetooth device address
+     * @param handler the ESPHome device
+     * @param linkGeneration the handler's connection generation the connect was sent on, see {@link #linkDevice}
+     */
+    public void recordConnectFailure(long address, ESPHomeHandler handler, long linkGeneration) {
+        if (linkGeneration != handler.getConnectionGeneration()) {
+            return; // Says nothing about the ESP's current API connection
+        }
+        ThingUID esp = handler.getThing().getUID();
+        ConnectFailures failures = connectFailures.merge(new ConnectPath(address, esp),
+                new ConnectFailures(1, clock.instant(), linkGeneration),
+                (previous, latest) -> previous.generation() == linkGeneration
+                        ? new ConnectFailures(previous.count() + 1, latest.last(), linkGeneration)
+                        : latest);
+        if (failures.count() == MAX_CONNECT_FAILURES) {
+            logger.info(
+                    "ESPHome device {} failed to connect to Bluetooth device {} {} times in a row, trying other ESPHome devices first",
+                    esp, BluetoothAddressUtil.createAddress(address), failures.count());
+        }
+    }
+
+    /**
+     * Records that an ESPHome device connected to a Bluetooth device.
+     *
+     * @param address the Bluetooth device address
+     * @param handler the ESPHome device
+     */
+    public void recordConnectSuccess(long address, ESPHomeHandler handler) {
+        connectFailures.remove(new ConnectPath(address, handler.getThing().getUID()));
     }
 
     /**
@@ -829,6 +907,12 @@ public class ESPHomeBluetoothProxyHandler extends AbstractBluetoothBridgeHandler
     }
 
     private record ConnectionSlots(int free, int limit, Instant updated, List<Long> allocated) {
+    }
+
+    private record ConnectPath(long address, ThingUID esp) {
+    }
+
+    private record ConnectFailures(int count, Instant last, long generation) {
     }
 
     private record DeviceAndRSSI(ThingUID device, int rssi, Instant lastSeen) implements Comparable<DeviceAndRSSI> {
