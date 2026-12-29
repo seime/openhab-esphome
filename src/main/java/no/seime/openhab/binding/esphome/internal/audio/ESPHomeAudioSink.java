@@ -40,7 +40,6 @@ import io.esphome.api.MediaPlayerFormatPurpose;
 import io.esphome.api.MediaPlayerState;
 import io.esphome.api.MediaPlayerStateResponse;
 import io.esphome.api.MediaPlayerSupportedFormat;
-import no.seime.openhab.binding.esphome.internal.EntityIds;
 import no.seime.openhab.binding.esphome.internal.audio.ESPHomeVoiceAssistantAudioSource.ReplyPlayback;
 import no.seime.openhab.binding.esphome.internal.comm.ProtocolAPIError;
 import no.seime.openhab.binding.esphome.internal.handler.ESPHomeHandler;
@@ -68,7 +67,7 @@ public class ESPHomeAudioSink extends AudioSinkAsync {
     private final String label;
     private volatile String baseUrl;
     private final int mediaPlayerKey;
-    private final String mediaPlayerId;
+    private final String mediaPlayerObjectId;
     private final Set<AudioFormat> supportedFormats;
     private final Set<AudioFormat> announcementFormats;
     private final Set<AudioFormat> defaultFormats;
@@ -92,7 +91,7 @@ public class ESPHomeAudioSink extends AudioSinkAsync {
         this.audioHTTPServer = audioHTTPServer;
         this.baseUrl = normalizeBaseUrl(baseUrl);
         this.mediaPlayerKey = mediaPlayer.getKey();
-        this.mediaPlayerId = EntityIds.fromName(mediaPlayer.getName());
+        this.mediaPlayerObjectId = mediaPlayer.getName().trim().toLowerCase().replaceAll("[^a-z0-9_-]", "_");
         this.supportedFormats = AudioUtil.mapSupportedAudioFormats(mediaPlayer.getSupportedFormatsList());
 
         Set<AudioFormat> announcementFormats = new HashSet<>();
@@ -111,8 +110,8 @@ public class ESPHomeAudioSink extends AudioSinkAsync {
         this.defaultFormats = Collections.unmodifiableSet(defaultFormats);
 
         String id = handler.getThing().getUID() + ":sink";
-        if (!mediaPlayerId.isBlank()) {
-            id += ":" + mediaPlayerId;
+        if (!mediaPlayerObjectId.isBlank()) {
+            id += ":" + mediaPlayerObjectId;
         }
         this.id = id;
         String thingLabel = handler.getThing().getLabel() != null ? handler.getThing().getLabel()
@@ -218,7 +217,7 @@ public class ESPHomeAudioSink extends AudioSinkAsync {
                     .setHasAnnouncement(true).setAnnouncement(announcement)
                     .setCommand(io.esphome.api.MediaPlayerCommand.MEDIA_PLAYER_COMMAND_STOP).build());
         } catch (ProtocolAPIError e) {
-            logger.debug("[{}] Failed to stop the reply on {}", handler.getLogPrefix(), mediaPlayerId, e);
+            logger.debug("[{}] Failed to stop the reply on {}", handler.getLogPrefix(), mediaPlayerObjectId, e);
         }
     }
 
@@ -301,7 +300,7 @@ public class ESPHomeAudioSink extends AudioSinkAsync {
                             if (pendingStream == audioStream) {
                                 logger.debug(
                                         "[{}] Timeout waiting for ESPHome media player {} audio playback to complete",
-                                        handler.getLogPrefix(), mediaPlayerId);
+                                        handler.getLogPrefix(), mediaPlayerObjectId);
                                 completePendingStream();
                             }
                         }
@@ -331,7 +330,7 @@ public class ESPHomeAudioSink extends AudioSinkAsync {
                 }
             }
             logger.debug("[{}] Unable to send audio stream to ESPHome media player {}", handler.getLogPrefix(),
-                    mediaPlayerId, e);
+                    mediaPlayerObjectId, e);
             throw new IllegalStateException("Unable to send audio stream to ESPHome media player", e);
         }
     }

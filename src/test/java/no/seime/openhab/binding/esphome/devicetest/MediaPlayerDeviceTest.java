@@ -2,9 +2,11 @@ package no.seime.openhab.binding.esphome.devicetest;
 
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
@@ -12,16 +14,16 @@ import static org.mockito.Mockito.when;
 
 import java.io.File;
 import java.util.List;
-import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.openhab.core.audio.AudioSink;
-import org.openhab.core.library.CoreItemFactory;
 import org.openhab.core.library.types.OnOffType;
 import org.openhab.core.library.types.PercentType;
 import org.openhab.core.library.types.PlayPauseType;
 import org.openhab.core.library.types.StringType;
-import org.openhab.core.thing.Channel;
 import org.openhab.core.thing.ChannelUID;
 import org.osgi.framework.ServiceRegistration;
 
@@ -34,28 +36,38 @@ public class MediaPlayerDeviceTest extends AbstractESPHomeDeviceTest {
 
     @Test
     public void testMediaPlayerChannelsAndCommands() {
-        when(bundleContext.registerService(eq(AudioSink.class), any(AudioSink.class), any()))
+        ArgumentCaptor<AudioSink> sinks = ArgumentCaptor.forClass(AudioSink.class);
+        when(bundleContext.registerService(eq(AudioSink.class), sinks.capture(), any()))
                 .thenReturn(mock(ServiceRegistration.class));
         thingHandler.initialize();
         await().until(() -> thingHandler.isInterrogated());
 
-        assertEquals(9, thingHandler.getDynamicChannels().size());
+        assertEquals(16, thingHandler.getDynamicChannels().size());
 
-        ChannelUID playerChannel = findChannelByAcceptedItemType(CoreItemFactory.PLAYER).getUID();
-        ChannelUID stateChannel = findChannelByField("state").getUID();
-        ChannelUID volumeChannel = findChannelByField("volume").getUID();
-        ChannelUID powerChannel = findChannelByField("power").getUID();
-        ChannelUID clearPlaylistChannel = findChannelByField("clear_playlist").getUID();
-        ChannelUID muteChannel = findChannelByField("mute").getUID();
-        ChannelUID repeatChannel = findChannelByField("repeat").getUID();
-
-        assertEquals("player", playerChannel.getId());
-        for (String field : List.of("state", "volume", "power", "clear_playlist", "mute", "repeat")) {
-            assertEquals("player_mediaplayer#" + field, findChannelByField(field).getUID().getId());
+        Set<String> channelIds = thingHandler.getDynamicChannels().stream().map(channel -> channel.getUID().getId())
+                .collect(Collectors.toSet());
+        for (String player : List.of("player", "second_player")) {
+            assertTrue(channelIds.contains(player));
+            for (String field : List.of("state", "volume", "power", "clear_playlist", "mute", "repeat")) {
+                assertTrue(channelIds.contains(player + "_mediaplayer#" + field));
+            }
         }
+        await().until(() -> sinks.getAllValues().size() == 2);
+        assertEquals(Set.of("esphome:device:device:sink:player", "esphome:device:device:sink:second_player"),
+                sinks.getAllValues().stream().map(AudioSink::getId).collect(Collectors.toSet()));
+
+        ChannelUID playerChannel = channelUID("player");
+        ChannelUID stateChannel = channelUID("player_mediaplayer#state");
+        ChannelUID volumeChannel = channelUID("player_mediaplayer#volume");
+        ChannelUID powerChannel = channelUID("player_mediaplayer#power");
+        ChannelUID clearPlaylistChannel = channelUID("player_mediaplayer#clear_playlist");
+        ChannelUID muteChannel = channelUID("player_mediaplayer#mute");
+        ChannelUID repeatChannel = channelUID("player_mediaplayer#repeat");
+        ChannelUID secondVolumeChannel = channelUID("second_player_mediaplayer#volume");
 
         verify(thingHandlerCallback, timeout(2000)).stateUpdated(eq(stateChannel), eq(StringType.valueOf("IDLE")));
         verify(thingHandlerCallback, timeout(2000)).stateUpdated(eq(volumeChannel), eq(new PercentType(25)));
+        verify(thingHandlerCallback, timeout(2000)).stateUpdated(eq(secondVolumeChannel), eq(new PercentType(25)));
         verify(thingHandlerCallback, timeout(2000)).stateUpdated(eq(powerChannel), eq(OnOffType.ON));
         verify(thingHandlerCallback, timeout(2000)).stateUpdated(eq(muteChannel), eq(OnOffType.OFF));
         verify(thingHandlerCallback, timeout(2000)).stateUpdated(eq(repeatChannel), eq(StringType.valueOf("off")));
@@ -73,6 +85,11 @@ public class MediaPlayerDeviceTest extends AbstractESPHomeDeviceTest {
         reset(thingHandlerCallback);
         thingHandler.handleCommand(volumeChannel, new PercentType(65));
         verify(thingHandlerCallback, timeout(3000)).stateUpdated(eq(volumeChannel), eq(new PercentType(65)));
+
+        reset(thingHandlerCallback);
+        thingHandler.handleCommand(secondVolumeChannel, new PercentType(40));
+        verify(thingHandlerCallback, timeout(3000)).stateUpdated(eq(secondVolumeChannel), eq(new PercentType(40)));
+        verify(thingHandlerCallback, never()).stateUpdated(eq(volumeChannel), any());
 
         reset(thingHandlerCallback);
         thingHandler.handleCommand(muteChannel, OnOffType.ON);
@@ -93,14 +110,7 @@ public class MediaPlayerDeviceTest extends AbstractESPHomeDeviceTest {
         verify(thingHandlerCallback, timeout(3000)).stateUpdated(eq(playerChannel), eq(PlayPauseType.PAUSE));
     }
 
-    private Channel findChannelByAcceptedItemType(String acceptedItemType) {
-        return thingHandler.getDynamicChannels().stream()
-                .filter(channel -> acceptedItemType.equals(channel.getAcceptedItemType())).findFirst().orElseThrow();
-    }
-
-    private Channel findChannelByField(String entityField) {
-        Optional<Channel> channel = thingHandler.getDynamicChannels().stream()
-                .filter(c -> entityField.equals(c.getConfiguration().get("entity_field"))).findFirst();
-        return channel.orElseThrow();
+    private ChannelUID channelUID(String channelId) {
+        return new ChannelUID(thing.getUID(), channelId);
     }
 }

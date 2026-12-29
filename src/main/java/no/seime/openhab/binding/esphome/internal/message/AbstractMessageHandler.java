@@ -33,7 +33,6 @@ import com.google.protobuf.GeneratedMessage;
 
 import io.esphome.api.EntityCategory;
 import no.seime.openhab.binding.esphome.internal.BindingConstants;
-import no.seime.openhab.binding.esphome.internal.EntityIds;
 import no.seime.openhab.binding.esphome.internal.comm.ProtocolAPIError;
 import no.seime.openhab.binding.esphome.internal.handler.ESPHomeHandler;
 import no.seime.openhab.binding.esphome.internal.message.deviceclass.DeviceClass;
@@ -410,25 +409,26 @@ public abstract class AbstractMessageHandler<S extends @Nullable GeneratedMessag
     }
 
     protected ChannelUID createChannelUID(String entityName, String entityType, String channelName) {
-        String id = sanitizeObjectId(entityName, entityType, "#" + channelName);
+        String id = sanitizeObjectId(entityName, entityType);
         return new ChannelUID(handler.getThing().getUID(), String.format("%s#%s", id, channelName));
     }
 
     protected ChannelUID createChannelUID(String entityName, String entityType) {
-        String id = sanitizeObjectId(entityName, entityType, "");
+        String id = sanitizeObjectId(entityName, entityType);
         return new ChannelUID(handler.getThing().getUID(), id);
     }
 
-    private String sanitizeObjectId(String entityName, String entityType, String channelSuffix) {
-        String idFromName = entityName == null ? "" : EntityIds.fromName(entityName);
-        String objectId = idFromName.isEmpty() ? "none" : idFromName;
+    private String sanitizeObjectId(String entityName, String entityType) {
+        String normalizedEntityName = entityName == null ? "" : entityName.trim();
+        String objectId = normalizedEntityName.isEmpty() ? "none"
+                : normalizedEntityName.toLowerCase().replaceAll("[^a-z0-9_-]", "_");
         String uid = objectId;
         if (objectId.equals(handler.getThing().getProperties().get("name"))) {
             // Happens if entity has no name, and then provides the objectId as the name. Then we need to ensure unique
             // id based on entity type as only 1 entity of each type can have no name.
             uid = String.format("%s_%s", objectId, entityType.toLowerCase());
-        } else if (handler.getDynamicChannels().stream().map(channel -> channel.getUID().getId())
-                .anyMatch(id -> id.equals(objectId) || id.equals(objectId + channelSuffix))) {
+        } else if (handler.getDynamicChannels().stream()
+                .anyMatch(channel -> channel.getUID().getId().equals(objectId))) {
             // Happens if multiple entities have same name. Then we need to ensure unique id based on entity type.
             uid = String.format("%s_%s", objectId, entityType.toLowerCase());
         }
