@@ -503,6 +503,46 @@ public class ESPHomeBluetoothDeviceTest {
     }
 
     @Test
+    void awaitConnectionReturnsEarlyWhenNoEspIsAvailable() throws InterruptedException {
+        connectVia(espA);
+        device.handleESPHomeHandlerLost(espA, 0);
+        candidates();
+        assertFalse(device.connect());
+
+        long start = System.nanoTime();
+        assertFalse(device.awaitConnection(10, TimeUnit.SECONDS));
+        assertTrue(System.nanoTime() - start < TimeUnit.SECONDS.toNanos(1), "awaitConnection waited for the timeout");
+
+        // A later connect starts afresh
+        connectVia(espA);
+        assertTrue(device.awaitConnection(1, TimeUnit.SECONDS));
+    }
+
+    @Test
+    void connectWithoutAnEspWakesAThreadAlreadyWaiting() throws InterruptedException {
+        Thread waiter = new Thread(() -> {
+            try {
+                device.awaitConnection(10, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        waiter.setDaemon(true);
+        waiter.start();
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (waiter.getState() != Thread.State.TIMED_WAITING && System.nanoTime() < deadline) {
+            Thread.sleep(5);
+        }
+        assertEquals(Thread.State.TIMED_WAITING, waiter.getState());
+
+        candidates();
+        assertFalse(device.connect());
+
+        waiter.join(TimeUnit.SECONDS.toMillis(2));
+        assertFalse(waiter.isAlive(), "the waiting thread was not woken");
+    }
+
+    @Test
     void awaitConnectionReturnsTrueWhenConnected() throws InterruptedException {
         connectVia(espA);
         assertTrue(device.awaitConnection(1, TimeUnit.SECONDS));
