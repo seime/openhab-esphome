@@ -360,7 +360,7 @@ public class DeviceAudioManager {
     private @Nullable ESPHomeAudioSink voiceDialogSink() {
         return mediaPlayers.values().stream()
                 .sorted(Comparator.comparing((ListEntitiesMediaPlayerResponse p) -> !supportsAnnouncements(p))
-                        .thenComparing(ListEntitiesMediaPlayerResponse::getObjectId))
+                        .thenComparing(ListEntitiesMediaPlayerResponse::getName))
                 .map(p -> audioSinks.get(p.getKey())).filter(Objects::nonNull).findFirst().orElse(null);
     }
 

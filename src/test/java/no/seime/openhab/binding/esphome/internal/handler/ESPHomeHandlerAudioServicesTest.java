@@ -1051,12 +1051,12 @@ class ESPHomeHandlerAudioServicesTest {
 
         invokeHandleConnected(voiceAssistantDeviceInfo());
         invokeHandleConnected(
-                ListEntitiesMediaPlayerResponse.newBuilder().setKey(11).setObjectId("a_media").setName("Media")
+                ListEntitiesMediaPlayerResponse.newBuilder().setKey(11).setObjectId("a_media").setName("A Media")
                         .addSupportedFormats(MediaPlayerSupportedFormat.newBuilder().setFormat("FLAC")
                                 .setPurpose(MediaPlayerFormatPurpose.MEDIA_PLAYER_FORMAT_PURPOSE_DEFAULT).build())
                         .build());
         invokeHandleConnected(
-                ListEntitiesMediaPlayerResponse.newBuilder().setKey(12).setObjectId("z_announce").setName("Announce")
+                ListEntitiesMediaPlayerResponse.newBuilder().setKey(12).setObjectId("z_announce").setName("Z Announce")
                         .addSupportedFormats(MediaPlayerSupportedFormat.newBuilder().setFormat("FLAC")
                                 .setPurpose(MediaPlayerFormatPurpose.MEDIA_PLAYER_FORMAT_PURPOSE_ANNOUNCEMENT).build())
                         .build());

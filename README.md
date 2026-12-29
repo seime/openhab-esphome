@@ -105,6 +105,11 @@ If openHAB is behind a reverse proxy (or in a container/VLAN setup), you can ove
 binding.esphome:audioBaseUrl=https://openhab.internal
 ```
 
+> Note: Earlier versions named the channels of a media player `none` (for example `none_mediaplayer#volume`) and its
+> audio sink `esphome:device:<id>:sink` if the device runs ESPHome 2026.1 or newer. They now use the name of the media
+> player, for example `media_player_mediaplayer#volume` and `esphome:device:<id>:sink:media_player`. Items linked to the
+> old channels and rules or settings using the old sink must be updated.
+
 ### Thread pool size
 
 The internal threadpool defaults to maximum `numProcessors * 2` threads. If you have a lot of devices, you may want to

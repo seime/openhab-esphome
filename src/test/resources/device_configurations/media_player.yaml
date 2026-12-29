@@ -25,3 +25,6 @@ media_player:
   - platform: fake_media_player_component
     id: media_player_entity
     name: "Player"
+  - platform: fake_media_player_component
+    id: second_media_player_entity
+    name: "Second Player"

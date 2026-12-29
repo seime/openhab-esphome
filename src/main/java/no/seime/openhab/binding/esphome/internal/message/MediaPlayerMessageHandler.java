@@ -199,7 +199,7 @@ public class MediaPlayerMessageHandler
             ChannelType channelType = addChannelType(rsp.getName(), PLAYER, Set.of("Control", "MediaControl"),
                     "MediaControl", rsp.getEntityCategory(), rsp.getDisabledByDefault());
 
-            Channel channel = ChannelBuilder.create(createChannelUID(rsp.getObjectId(), EntityTypes.MEDIA_PLAYER))
+            Channel channel = ChannelBuilder.create(createChannelUID(rsp.getName(), EntityTypes.MEDIA_PLAYER))
                     .withLabel(createChannelLabel(rsp.getName())).withKind(ChannelKind.STATE)
                     .withType(channelType.getUID()).withAcceptedItemType(PLAYER).withConfiguration(configuration)
                     .build();
@@ -211,7 +211,7 @@ public class MediaPlayerMessageHandler
             ChannelType volumeChannelType = addChannelType("Volume", DIMMER, Set.of("Control", "SoundVolume"),
                     "SoundVolume", rsp.getEntityCategory(), rsp.getDisabledByDefault());
             Channel volumeChannel = ChannelBuilder
-                    .create(createChannelUID(rsp.getObjectId(), EntityTypes.MEDIA_PLAYER, CHANNEL_VOLUME))
+                    .create(createChannelUID(rsp.getName(), EntityTypes.MEDIA_PLAYER, CHANNEL_VOLUME))
                     .withLabel(createChannelLabel(rsp.getName(), "Volume")).withKind(ChannelKind.STATE)
                     .withType(volumeChannelType.getUID()).withAcceptedItemType(DIMMER)
                     .withConfiguration(configuration(EntityTypes.MEDIA_PLAYER, rsp.getKey(), CHANNEL_VOLUME)).build();
@@ -222,7 +222,7 @@ public class MediaPlayerMessageHandler
             ChannelType powerChannelType = addChannelType("Power", SWITCH, Set.of("Control"), "Switch",
                     rsp.getEntityCategory(), rsp.getDisabledByDefault());
             Channel powerChannel = ChannelBuilder
-                    .create(createChannelUID(rsp.getObjectId(), EntityTypes.MEDIA_PLAYER, CHANNEL_POWER))
+                    .create(createChannelUID(rsp.getName(), EntityTypes.MEDIA_PLAYER, CHANNEL_POWER))
                     .withLabel(createChannelLabel(rsp.getName(), "Power")).withKind(ChannelKind.STATE)
                     .withType(powerChannelType.getUID()).withAcceptedItemType(SWITCH)
                     .withConfiguration(configuration(EntityTypes.MEDIA_PLAYER, rsp.getKey(), CHANNEL_POWER)).build();
@@ -233,7 +233,7 @@ public class MediaPlayerMessageHandler
             ChannelType clearPlaylistChannelType = addChannelType("Clear Playlist", STRING, Set.of("Control"), "",
                     rsp.getEntityCategory(), rsp.getDisabledByDefault());
             Channel clearPlaylistChannel = ChannelBuilder
-                    .create(createChannelUID(rsp.getObjectId(), EntityTypes.MEDIA_PLAYER, CHANNEL_CLEAR_PLAYLIST))
+                    .create(createChannelUID(rsp.getName(), EntityTypes.MEDIA_PLAYER, CHANNEL_CLEAR_PLAYLIST))
                     .withLabel(createChannelLabel(rsp.getName(), "Clear Playlist")).withKind(ChannelKind.STATE)
                     .withType(clearPlaylistChannelType.getUID()).withAcceptedItemType(STRING)
                     .withConfiguration(configuration(EntityTypes.MEDIA_PLAYER, rsp.getKey(), CHANNEL_CLEAR_PLAYLIST))
@@ -246,7 +246,7 @@ public class MediaPlayerMessageHandler
             ChannelType muteChannelType = addChannelType("Mute", SWITCH, Set.of("Control"), "SoundVolume",
                     rsp.getEntityCategory(), rsp.getDisabledByDefault());
             Channel muteChannel = ChannelBuilder
-                    .create(createChannelUID(rsp.getObjectId(), EntityTypes.MEDIA_PLAYER, CHANNEL_MUTE))
+                    .create(createChannelUID(rsp.getName(), EntityTypes.MEDIA_PLAYER, CHANNEL_MUTE))
                     .withLabel(createChannelLabel(rsp.getName(), "Mute")).withKind(ChannelKind.STATE)
                     .withType(muteChannelType.getUID()).withAcceptedItemType(SWITCH)
                     .withConfiguration(configuration(EntityTypes.MEDIA_PLAYER, rsp.getKey(), CHANNEL_MUTE)).build();
@@ -257,7 +257,7 @@ public class MediaPlayerMessageHandler
             ChannelType repeatChannelType = addChannelType("Repeat", STRING, Set.of("Control"), "",
                     rsp.getEntityCategory(), rsp.getDisabledByDefault());
             Channel repeatChannel = ChannelBuilder
-                    .create(createChannelUID(rsp.getObjectId(), EntityTypes.MEDIA_PLAYER, CHANNEL_REPEAT))
+                    .create(createChannelUID(rsp.getName(), EntityTypes.MEDIA_PLAYER, CHANNEL_REPEAT))
                     .withLabel(createChannelLabel(rsp.getName(), "Repeat")).withKind(ChannelKind.STATE)
                     .withType(repeatChannelType.getUID()).withAcceptedItemType(STRING)
                     .withConfiguration(configuration(EntityTypes.MEDIA_PLAYER, rsp.getKey(), CHANNEL_REPEAT)).build();
@@ -270,7 +270,7 @@ public class MediaPlayerMessageHandler
         StateDescription stateDescription = optionListStateDescription(stateOptions(), true);
 
         Channel stateChannel = ChannelBuilder
-                .create(createChannelUID(rsp.getObjectId(), EntityTypes.MEDIA_PLAYER, CHANNEL_STATE))
+                .create(createChannelUID(rsp.getName(), EntityTypes.MEDIA_PLAYER, CHANNEL_STATE))
                 .withLabel(createChannelLabel(rsp.getName(), "State")).withKind(ChannelKind.STATE)
                 .withType(stateChannelType.getUID()).withAcceptedItemType(STRING)
                 .withConfiguration(configuration(EntityTypes.MEDIA_PLAYER, rsp.getKey(), CHANNEL_STATE)).build();

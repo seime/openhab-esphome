@@ -91,7 +91,7 @@ public class ESPHomeAudioSink extends AudioSinkAsync {
         this.audioHTTPServer = audioHTTPServer;
         this.baseUrl = normalizeBaseUrl(baseUrl);
         this.mediaPlayerKey = mediaPlayer.getKey();
-        this.mediaPlayerObjectId = mediaPlayer.getObjectId();
+        this.mediaPlayerObjectId = mediaPlayer.getName().trim().toLowerCase().replaceAll("[^a-z0-9_-]", "_");
         this.supportedFormats = AudioUtil.mapSupportedAudioFormats(mediaPlayer.getSupportedFormatsList());
 
         Set<AudioFormat> announcementFormats = new HashSet<>();
