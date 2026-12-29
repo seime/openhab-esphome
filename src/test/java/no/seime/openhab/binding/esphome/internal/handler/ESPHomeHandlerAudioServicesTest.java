@@ -1104,6 +1104,30 @@ class ESPHomeHandlerAudioServicesTest {
     }
 
     @Test
+    void keepsListeningWhenOpenHABPlaysItsListeningMelody() throws Exception {
+        IdleDialogProvider provider = voiceDialogProvider(IdleDialogProvider.class);
+        ArgumentCaptor<AudioSink> sink = ArgumentCaptor.forClass(AudioSink.class);
+        when(provider.startDialog(sink.capture(), any(), any(), any(), any(), any())).thenReturn(() -> {
+        });
+        AudioSource source = registerVoiceAssistantSourceWithMediaPlayer();
+        AudioStream stream = openStream(source);
+        invokeHandleConnected(VoiceAssistantRequest.newBuilder().setStart(true).build());
+
+        URLAudioStream melody = Mockito.mock(URLAudioStream.class);
+        when(melody.getURL()).thenReturn("http://example.com/melody.flac");
+        when(melody.getFormat()).thenReturn(sink.getValue().getSupportedFormats().iterator().next());
+        sink.getValue().processAndComplete(melody);
+
+        verify(frameHelper).send(MediaPlayerCommandRequest.newBuilder().setKey(11).setHasMediaUrl(true)
+                .setMediaUrl("http://example.com/melody.flac").setHasAnnouncement(true).setAnnouncement(false).build());
+        verify(frameHelper, never()).send(event(VoiceAssistantEvent.VOICE_ASSISTANT_STT_VAD_END));
+        verify(frameHelper, never()).send(TTS_START);
+
+        stream.close();
+        verify(frameHelper).send(event(VoiceAssistantEvent.VOICE_ASSISTANT_STT_VAD_END));
+    }
+
+    @Test
     void stopsTheReplyWhenTheDeviceStopsTheRun() throws Exception {
         startReply(MediaPlayerFormatPurpose.MEDIA_PLAYER_FORMAT_PURPOSE_DEFAULT);
 

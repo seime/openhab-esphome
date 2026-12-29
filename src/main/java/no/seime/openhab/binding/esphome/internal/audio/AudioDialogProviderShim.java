@@ -39,17 +39,26 @@ public final class AudioDialogProviderShim {
     private static final String PROVIDER_CLASS = "org.openhab.core.audio.AudioDialogProvider";
     private static final Logger LOGGER = LoggerFactory.getLogger(AudioDialogProviderShim.class);
 
+    /**
+     * A started dialog.
+     *
+     * @param trigger the wake word trigger
+     * @param closesStreamBeforeReply whether openHAB always closes the source's stream before it plays the reply
+     */
+    public record Dialog(Runnable trigger, boolean closesStreamBeforeReply) {
+    }
+
     private AudioDialogProviderShim() {
     }
 
     /**
      * @param locationItem the Location item of the room the device is in, or null
      * @param onIdle runs when the dialog is idle, if openHAB supports it
-     * @return the wake word trigger
+     * @return the started dialog
      * @throws IllegalStateException if the dialog can't start yet
      * @throws UnsupportedOperationException if openHAB has no compatible dialog provider
      */
-    public static Runnable startDialog(BundleContext bundleContext, AudioSink sink, AudioSource source,
+    public static Dialog startDialog(BundleContext bundleContext, AudioSink sink, AudioSource source,
             @Nullable String locationItem, Runnable onAbort, Runnable onIdle) {
         ServiceReference<?> reference = bundleContext.getServiceReference(PROVIDER_CLASS);
         if (reference == null) {
@@ -67,20 +76,24 @@ public final class AudioDialogProviderShim {
             // must come from the service's bundle
             Class<?> providerClass = providerBundle.loadClass(PROVIDER_CLASS);
             Runnable trigger;
+            boolean closesStreamBeforeReply;
             try {
                 Method startDialog = providerClass.getMethod("startDialog", AudioSink.class, AudioSource.class,
                         String.class, String.class, Runnable.class, Runnable.class);
                 trigger = (Runnable) startDialog.invoke(provider, sink, source, locationItem, null, onAbort, onIdle);
+                // this method came with openHAB 5.3, after its dialog was changed to close the stream first
+                closesStreamBeforeReply = true;
             } catch (NoSuchMethodException e) {
                 LOGGER.debug("openHAB doesn't report when the voice dialog is idle, using the older dialog start");
                 Method startDialog = providerClass.getMethod("startDialog", AudioSink.class, AudioSource.class,
                         String.class, String.class, Runnable.class);
                 trigger = (Runnable) startDialog.invoke(provider, sink, source, locationItem, null, onAbort);
+                closesStreamBeforeReply = false;
             }
             if (trigger == null) {
                 throw new IllegalStateException("openHAB didn't start the dialog");
             }
-            return trigger;
+            return new Dialog(trigger, closesStreamBeforeReply);
         } catch (InvocationTargetException e) {
             Throwable cause = e.getCause();
             Throwable error = cause != null ? cause : e;

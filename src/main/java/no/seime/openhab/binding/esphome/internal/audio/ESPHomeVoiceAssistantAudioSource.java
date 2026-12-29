@@ -133,6 +133,7 @@ public class ESPHomeVoiceAssistantAudioSource implements AudioSource {
     private int pendingDialogRequests;
     private boolean serverWakeWordWarned;
     private volatile @Nullable Runnable dialogTrigger;
+    private boolean closedBeforeReply;
     private ReplyState replyState = ReplyState.NONE;
     private @Nullable Runnable replyStopper;
     private @Nullable ScheduledFuture<?> replyTimeout;
@@ -226,6 +227,16 @@ public class ESPHomeVoiceAssistantAudioSource implements AudioSource {
             if (dialogTrigger == null && streamGroup.isEmpty()) {
                 unsubscribe();
             }
+        }
+    }
+
+    /**
+     * Sets whether openHAB always closes its stream before it plays the reply. Audio played while the device listens is
+     * then something else, such as openHAB's listening melody.
+     */
+    void setClosedBeforeReply(boolean closedBeforeReply) {
+        synchronized (lock) {
+            this.closedBeforeReply = closedBeforeReply;
         }
     }
 
@@ -474,6 +485,9 @@ public class ESPHomeVoiceAssistantAudioSource implements AudioSource {
     public ReplyPlayback startReply(@Nullable String url, Runnable stopPlayback) {
         synchronized (lock) {
             if (streaming && dialogTrigger != null) {
+                if (closedBeforeReply) {
+                    return ReplyPlayback.NONE;
+                }
                 // some speech-to-text services read until the reply plays
                 endRun();
                 endSession();

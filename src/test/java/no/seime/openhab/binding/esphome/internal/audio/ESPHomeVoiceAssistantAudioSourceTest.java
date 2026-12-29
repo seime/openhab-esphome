@@ -339,6 +339,24 @@ class ESPHomeVoiceAssistantAudioSourceTest {
     }
 
     @Test
+    void keepsListeningWhenOtherAudioPlaysBeforeTheStreamIsClosed() throws Exception {
+        source.setClosedBeforeReply(true);
+        AudioStream stream = startDialogRun();
+
+        assertEquals(ReplyPlayback.NONE, source.startReply(REPLY_URL, () -> {
+        }));
+
+        verify(handler, never()).sendMessage(STT_VAD_END);
+        source.handleVoiceAssistantAudio(audio());
+        assertTimeoutPreemptively(Duration.ofSeconds(2), () -> assertEquals(320, stream.read(new byte[320])));
+
+        stream.close();
+        verify(handler).sendMessage(STT_VAD_END);
+        startDeviceReply();
+        verify(handler).sendMessage(TTS_END);
+    }
+
+    @Test
     void ignoresAudioThatIsNotAReply() throws Exception {
         assertEquals(ReplyPlayback.NONE, source.startReply(null, () -> {
         }));
