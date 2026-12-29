@@ -84,7 +84,7 @@ public class ESPHomeBluetoothDevice extends BaseBluetoothDevice {
     private boolean refusedConnectLogged;
     // True once a connect() without any usable ESP was logged at WARN
     private boolean noProxyLogged;
-    // True when the last connect() finally failed; makes awaitConnection() return early
+    // True when the last connect() finally failed or had no usable ESP; makes awaitConnection() return early
     private boolean connectFailed;
     private int connectAttempts;
     private int slotPollsLeft;
@@ -457,6 +457,9 @@ public class ESPHomeBluetoothDevice extends BaseBluetoothDevice {
                     noProxyLogged = true;
                     logger.warn("[{}] No ESPHome proxy device available for connect", address);
                 }
+                // Some callers ignore the result and call awaitConnection(), which would wait for nothing
+                connectFailed = true;
+                connectMonitor.notifyAll();
                 return false;
             }
             noProxyLogged = false;
