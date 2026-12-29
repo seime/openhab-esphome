@@ -14,8 +14,6 @@ package no.seime.openhab.binding.esphome.internal;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 
-import io.esphome.api.ListEntitiesMediaPlayerResponse;
-
 /**
  * Creates the openHAB ids of ESPHome entities.
  *
@@ -32,16 +30,5 @@ public final class EntityIds {
      */
     public static String fromName(String name) {
         return name.trim().toLowerCase().replaceAll("[^a-z0-9_-]", "_");
-    }
-
-    /**
-     * ESPHome 2026.1 and newer don't send object_id to this binding. They create it from the name, so the ids stay the
-     * same as with older firmware.
-     *
-     * @return the object_id if the device sends it, otherwise an id created from the name. Empty if both are blank.
-     */
-    public static String ofMediaPlayer(ListEntitiesMediaPlayerResponse mediaPlayer) {
-        String objectId = mediaPlayer.getObjectId();
-        return objectId.isBlank() ? fromName(mediaPlayer.getName()) : objectId;
     }
 }

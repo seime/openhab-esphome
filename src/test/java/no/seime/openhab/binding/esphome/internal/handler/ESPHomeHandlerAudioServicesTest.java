@@ -213,11 +213,9 @@ class ESPHomeHandlerAudioServicesTest {
         when(bundleContext.registerService(eq(AudioSink.class), any(AudioSink.class), any(Dictionary.class)))
                 .thenReturn(audioSinkRegistration);
 
-        invokeHandleConnected(ListEntitiesMediaPlayerResponse.newBuilder().setKey(11).setObjectId("speaker_one")
-                .setName("Speaker One")
+        invokeHandleConnected(ListEntitiesMediaPlayerResponse.newBuilder().setKey(11).setName("Speaker One")
                 .addSupportedFormats(MediaPlayerSupportedFormat.newBuilder().setFormat("MP3").build()).build());
-        invokeHandleConnected(ListEntitiesMediaPlayerResponse.newBuilder().setKey(12).setObjectId("speaker_two")
-                .setName("Speaker Two")
+        invokeHandleConnected(ListEntitiesMediaPlayerResponse.newBuilder().setKey(12).setName("Speaker Two")
                 .addSupportedFormats(MediaPlayerSupportedFormat.newBuilder().setFormat("WAV").build()).build());
 
         invokeHandleConnected(ListEntitiesDoneResponse.getDefaultInstance());
@@ -227,8 +225,8 @@ class ESPHomeHandlerAudioServicesTest {
     }
 
     @Test
-    void createsIdsFromTheNameWithoutObjectId() throws Exception {
-        List<String> sinkIds = connectMediaPlayers(mediaPlayer(11, "", "Media Player"));
+    void createsMediaPlayerIdsFromTheName() throws Exception {
+        List<String> sinkIds = connectMediaPlayers(mediaPlayer(11, "Media Player"));
 
         assertEquals(List.of("media_player", "media_player_mediaplayer#volume", "media_player_mediaplayer#state"),
                 entityChannelIds());
@@ -236,26 +234,16 @@ class ESPHomeHandlerAudioServicesTest {
     }
 
     @Test
-    void prefersObjectIdOverTheName() throws Exception {
-        List<String> sinkIds = connectMediaPlayers(mediaPlayer(11, "speaker_one", "Media Player"));
-
-        assertEquals(List.of("speaker_one", "speaker_one_mediaplayer#volume", "speaker_one_mediaplayer#state"),
-                entityChannelIds());
-        assertEquals(List.of("esphome:device:device:sink:speaker_one"), sinkIds);
-    }
-
-    @Test
-    void keepsIdsOfMediaPlayerWithoutObjectIdAndName() throws Exception {
-        List<String> sinkIds = connectMediaPlayers(mediaPlayer(11, "", ""));
+    void createsIdsForMediaPlayerWithoutName() throws Exception {
+        List<String> sinkIds = connectMediaPlayers(mediaPlayer(11, ""));
 
         assertEquals(List.of("none", "none_mediaplayer#volume", "none_mediaplayer#state"), entityChannelIds());
         assertEquals(List.of("esphome:device:device:sink"), sinkIds);
     }
 
     @Test
-    void createsDistinctIdsForMediaPlayersWithoutObjectId() throws Exception {
-        List<String> sinkIds = connectMediaPlayers(mediaPlayer(11, "", "Speaker One"),
-                mediaPlayer(12, "", "Speaker Two"));
+    void createsDistinctIdsForEachMediaPlayer() throws Exception {
+        List<String> sinkIds = connectMediaPlayers(mediaPlayer(11, "Speaker One"), mediaPlayer(12, "Speaker Two"));
 
         assertEquals(List.of("speaker_one", "speaker_one_mediaplayer#volume", "speaker_one_mediaplayer#state",
                 "speaker_two", "speaker_two_mediaplayer#volume", "speaker_two_mediaplayer#state"), entityChannelIds());
@@ -267,15 +255,15 @@ class ESPHomeHandlerAudioServicesTest {
     void createsDistinctChannelsForFanAndMediaPlayerWithTheSameName() throws Exception {
         invokeHandleConnected(ListEntitiesFanResponse.newBuilder().setKey(10).setName("Speaker").build());
         // no player channel
-        List<String> sinkIds = connectMediaPlayers(mediaPlayer(11, "", "Speaker").toBuilder()
+        List<String> sinkIds = connectMediaPlayers(mediaPlayer(11, "Speaker").toBuilder()
                 .setFeatureFlags(MediaPlayerFeature.VOLUME_SET.getFlag()).build());
 
         assertEquals(List.of("speaker#state", "speaker#volume", "speaker_mediaplayer#state"), entityChannelIds());
         assertEquals(List.of("esphome:device:device:sink:speaker"), sinkIds);
     }
 
-    private ListEntitiesMediaPlayerResponse mediaPlayer(int key, String objectId, String name) {
-        return ListEntitiesMediaPlayerResponse.newBuilder().setKey(key).setObjectId(objectId).setName(name)
+    private ListEntitiesMediaPlayerResponse mediaPlayer(int key, String name) {
+        return ListEntitiesMediaPlayerResponse.newBuilder().setKey(key).setName(name)
                 .setFeatureFlags(MediaPlayerFeature.PLAY.getFlag() | MediaPlayerFeature.VOLUME_SET.getFlag())
                 .addSupportedFormats(MediaPlayerSupportedFormat.newBuilder().setFormat("FLAC").build()).build();
     }
@@ -306,8 +294,7 @@ class ESPHomeHandlerAudioServicesTest {
         when(bundleContext.registerService(eq(AudioSink.class), sinkCaptor.capture(), any(Dictionary.class)))
                 .thenReturn(audioSinkRegistration);
 
-        invokeHandleConnected(ListEntitiesMediaPlayerResponse.newBuilder().setKey(11).setObjectId("speaker_one")
-                .setName("Speaker One")
+        invokeHandleConnected(ListEntitiesMediaPlayerResponse.newBuilder().setKey(11).setName("Speaker One")
                 .addSupportedFormats(MediaPlayerSupportedFormat.newBuilder().setFormat("MP3")
                         .setPurpose(MediaPlayerFormatPurpose.MEDIA_PLAYER_FORMAT_PURPOSE_DEFAULT).build())
                 .addSupportedFormats(MediaPlayerSupportedFormat.newBuilder().setFormat("WAV")
@@ -345,8 +332,7 @@ class ESPHomeHandlerAudioServicesTest {
         when(bundleContext.registerService(eq(AudioSink.class), sinkCaptor.capture(), any(Dictionary.class)))
                 .thenReturn(audioSinkRegistration);
 
-        invokeHandleConnected(ListEntitiesMediaPlayerResponse.newBuilder().setKey(11).setObjectId("speaker_one")
-                .setName("Speaker One")
+        invokeHandleConnected(ListEntitiesMediaPlayerResponse.newBuilder().setKey(11).setName("Speaker One")
                 .addSupportedFormats(MediaPlayerSupportedFormat.newBuilder().setFormat("MP3").setSampleRate(44100)
                         .setPurpose(MediaPlayerFormatPurpose.MEDIA_PLAYER_FORMAT_PURPOSE_ANNOUNCEMENT).build())
                 .build());
@@ -384,8 +370,7 @@ class ESPHomeHandlerAudioServicesTest {
         when(bundleContext.registerService(eq(AudioSink.class), sinkCaptor.capture(), any(Dictionary.class)))
                 .thenReturn(audioSinkRegistration);
 
-        invokeHandleConnected(ListEntitiesMediaPlayerResponse.newBuilder().setKey(11).setObjectId("speaker_one")
-                .setName("Speaker One")
+        invokeHandleConnected(ListEntitiesMediaPlayerResponse.newBuilder().setKey(11).setName("Speaker One")
                 .addSupportedFormats(MediaPlayerSupportedFormat.newBuilder().setFormat("MP3")
                         .setPurpose(MediaPlayerFormatPurpose.MEDIA_PLAYER_FORMAT_PURPOSE_ANNOUNCEMENT).build())
                 .build());
@@ -434,8 +419,7 @@ class ESPHomeHandlerAudioServicesTest {
         invokeHandleConnected(DeviceInfoResponse.newBuilder().setName("virtual").setMacAddress("AA").setModel("ESP32")
                 .setManufacturer("Espressif").setEsphomeVersion("2026.1.0").setCompilationTime("now")
                 .setVoiceAssistantFeatureFlags(VoiceAssistantFeature.API_AUDIO.getFlag()).build());
-        invokeHandleConnected(ListEntitiesMediaPlayerResponse.newBuilder().setKey(11).setObjectId("speaker_one")
-                .setName("Speaker One")
+        invokeHandleConnected(ListEntitiesMediaPlayerResponse.newBuilder().setKey(11).setName("Speaker One")
                 .addSupportedFormats(MediaPlayerSupportedFormat.newBuilder().setFormat("MP3").build()).build());
         invokeHandleConnected(ListEntitiesDoneResponse.getDefaultInstance());
 
@@ -457,8 +441,7 @@ class ESPHomeHandlerAudioServicesTest {
         invokeHandleConnected(DeviceInfoResponse.newBuilder().setName("virtual").setMacAddress("AA").setModel("ESP32")
                 .setManufacturer("Espressif").setEsphomeVersion("2026.1.0").setCompilationTime("now")
                 .setVoiceAssistantFeatureFlags(VoiceAssistantFeature.API_AUDIO.getFlag()).build());
-        invokeHandleConnected(ListEntitiesMediaPlayerResponse.newBuilder().setKey(11).setObjectId("speaker_one")
-                .setName("Speaker One")
+        invokeHandleConnected(ListEntitiesMediaPlayerResponse.newBuilder().setKey(11).setName("Speaker One")
                 .addSupportedFormats(MediaPlayerSupportedFormat.newBuilder().setFormat("MP3").build()).build());
         invokeHandleConnected(ListEntitiesDoneResponse.getDefaultInstance());
 
@@ -1127,22 +1110,21 @@ class ESPHomeHandlerAudioServicesTest {
 
         invokeHandleConnected(voiceAssistantDeviceInfo());
         invokeHandleConnected(
-                ListEntitiesMediaPlayerResponse.newBuilder().setKey(11).setObjectId("a_media").setName("Media")
+                ListEntitiesMediaPlayerResponse.newBuilder().setKey(11).setName("A Media")
                         .addSupportedFormats(MediaPlayerSupportedFormat.newBuilder().setFormat("FLAC")
                                 .setPurpose(MediaPlayerFormatPurpose.MEDIA_PLAYER_FORMAT_PURPOSE_DEFAULT).build())
                         .build());
-        invokeHandleConnected(
-                ListEntitiesMediaPlayerResponse.newBuilder().setKey(12).setObjectId("z_announce").setName("Announce")
-                        .addSupportedFormats(MediaPlayerSupportedFormat.newBuilder().setFormat("FLAC")
-                                .setPurpose(MediaPlayerFormatPurpose.MEDIA_PLAYER_FORMAT_PURPOSE_ANNOUNCEMENT).build())
-                        .build());
+        invokeHandleConnected(ListEntitiesMediaPlayerResponse.newBuilder().setKey(12).setName("Z Announce")
+                .addSupportedFormats(MediaPlayerSupportedFormat.newBuilder().setFormat("FLAC")
+                        .setPurpose(MediaPlayerFormatPurpose.MEDIA_PLAYER_FORMAT_PURPOSE_ANNOUNCEMENT).build())
+                .build());
         invokeHandleConnected(ListEntitiesDoneResponse.getDefaultInstance());
 
         assertTrue(sink.getValue().getId().endsWith(":z_announce"));
     }
 
     @Test
-    void repliesOnTheFirstMediaPlayerByNameWithoutObjectId() throws Exception {
+    void repliesOnTheFirstMediaPlayerByName() throws Exception {
         DialogProvider provider = voiceDialogProvider();
         ArgumentCaptor<AudioSink> sink = ArgumentCaptor.forClass(AudioSink.class);
         when(provider.startDialog(sink.capture(), any(), any(), any(), any())).thenReturn(() -> {
@@ -1152,7 +1134,7 @@ class ESPHomeHandlerAudioServicesTest {
 
         invokeHandleConnected(voiceAssistantDeviceInfo());
         // the lower key comes first in the map
-        connectMediaPlayers(mediaPlayer(11, "", "Speaker Two"), mediaPlayer(12, "", "Speaker One"));
+        connectMediaPlayers(mediaPlayer(11, "Speaker Two"), mediaPlayer(12, "Speaker One"));
 
         assertTrue(sink.getValue().getId().endsWith(":speaker_one"));
     }
@@ -1277,8 +1259,7 @@ class ESPHomeHandlerAudioServicesTest {
                 .thenReturn(audioSourceRegistration);
         invokeHandleConnected(voiceAssistantDeviceInfo());
         invokeHandleConnected(
-                ListEntitiesMediaPlayerResponse.newBuilder().setKey(11).setObjectId("speaker_one")
-                        .setName("Speaker One")
+                ListEntitiesMediaPlayerResponse.newBuilder().setKey(11).setName("Speaker One")
                         .addSupportedFormats(
                                 MediaPlayerSupportedFormat.newBuilder().setFormat("MP3").setPurpose(purpose).build())
                         .build());
@@ -1342,8 +1323,7 @@ class ESPHomeHandlerAudioServicesTest {
         when(bundleContext.registerService(eq(AudioSource.class), sourceCaptor.capture(), any(Dictionary.class)))
                 .thenReturn(audioSourceRegistration);
         invokeHandleConnected(voiceAssistantDeviceInfo());
-        invokeHandleConnected(ListEntitiesMediaPlayerResponse.newBuilder().setKey(11).setObjectId("speaker_one")
-                .setName("Speaker One")
+        invokeHandleConnected(ListEntitiesMediaPlayerResponse.newBuilder().setKey(11).setName("Speaker One")
                 .addSupportedFormats(MediaPlayerSupportedFormat.newBuilder().setFormat("FLAC").build()).build());
         invokeHandleConnected(ListEntitiesDoneResponse.getDefaultInstance());
         return sourceCaptor.getValue();
@@ -1373,8 +1353,8 @@ class ESPHomeHandlerAudioServicesTest {
 
     @Test
     void registersPlayerChannelForMediaPlayerEntity() throws Exception {
-        invokeHandleConnected(ListEntitiesMediaPlayerResponse.newBuilder().setKey(11).setObjectId("speaker_one")
-                .setName("Speaker One").setSupportsPause(true)
+        invokeHandleConnected(ListEntitiesMediaPlayerResponse.newBuilder().setKey(11).setName("Speaker One")
+                .setSupportsPause(true)
                 .setFeatureFlags(flags(MediaPlayerFeature.PLAY, MediaPlayerFeature.PAUSE, MediaPlayerFeature.STOP,
                         MediaPlayerFeature.VOLUME_SET, MediaPlayerFeature.VOLUME_MUTE, MediaPlayerFeature.REPEAT_SET,
                         MediaPlayerFeature.TURN_ON, MediaPlayerFeature.TURN_OFF, MediaPlayerFeature.CLEAR_PLAYLIST))
@@ -1402,9 +1382,9 @@ class ESPHomeHandlerAudioServicesTest {
 
     @Test
     void mapsPlayerCommandToMediaPlayerCommandRequest() throws Exception {
-        invokeHandleConnected(ListEntitiesMediaPlayerResponse.newBuilder().setKey(11).setObjectId("speaker_one")
-                .setName("Speaker One").setSupportsPause(true)
-                .setFeatureFlags(flags(MediaPlayerFeature.PLAY, MediaPlayerFeature.PAUSE)).build());
+        invokeHandleConnected(
+                ListEntitiesMediaPlayerResponse.newBuilder().setKey(11).setName("Speaker One").setSupportsPause(true)
+                        .setFeatureFlags(flags(MediaPlayerFeature.PLAY, MediaPlayerFeature.PAUSE)).build());
         thing().setChannels(handler.getDynamicChannels());
 
         handler.handleCommand(new ChannelUID(thing().getUID(), "speaker_one"), PlayPauseType.PLAY);
@@ -1415,9 +1395,9 @@ class ESPHomeHandlerAudioServicesTest {
 
     @Test
     void updatesPlayerChannelStateFromMediaPlayerState() throws Exception {
-        invokeHandleConnected(ListEntitiesMediaPlayerResponse.newBuilder().setKey(11).setObjectId("speaker_one")
-                .setName("Speaker One").setSupportsPause(true)
-                .setFeatureFlags(flags(MediaPlayerFeature.PLAY, MediaPlayerFeature.PAUSE)).build());
+        invokeHandleConnected(
+                ListEntitiesMediaPlayerResponse.newBuilder().setKey(11).setName("Speaker One").setSupportsPause(true)
+                        .setFeatureFlags(flags(MediaPlayerFeature.PLAY, MediaPlayerFeature.PAUSE)).build());
         thing().setChannels(handler.getDynamicChannels());
 
         invokeHandleConnected(MediaPlayerStateResponse.newBuilder().setKey(11)
@@ -1428,8 +1408,7 @@ class ESPHomeHandlerAudioServicesTest {
 
     @Test
     void updatesRawPlayerChannelStateFromMediaPlayerState() throws Exception {
-        invokeHandleConnected(ListEntitiesMediaPlayerResponse.newBuilder().setKey(11).setObjectId("speaker_one")
-                .setName("Speaker One").build());
+        invokeHandleConnected(ListEntitiesMediaPlayerResponse.newBuilder().setKey(11).setName("Speaker One").build());
         thing().setChannels(handler.getDynamicChannels());
 
         invokeHandleConnected(MediaPlayerStateResponse.newBuilder().setKey(11)
@@ -1440,8 +1419,8 @@ class ESPHomeHandlerAudioServicesTest {
 
     @Test
     void mapsVolumeCommandToMediaPlayerVolumeRequest() throws Exception {
-        invokeHandleConnected(ListEntitiesMediaPlayerResponse.newBuilder().setKey(11).setObjectId("speaker_one")
-                .setName("Speaker One").setFeatureFlags(flags(MediaPlayerFeature.VOLUME_SET)).build());
+        invokeHandleConnected(ListEntitiesMediaPlayerResponse.newBuilder().setKey(11).setName("Speaker One")
+                .setFeatureFlags(flags(MediaPlayerFeature.VOLUME_SET)).build());
         thing().setChannels(handler.getDynamicChannels());
 
         handler.handleCommand(volumeChannelUID(), new PercentType(75));
@@ -1452,8 +1431,7 @@ class ESPHomeHandlerAudioServicesTest {
 
     @Test
     void mapsVolumeOnOffCommandToMuteRequestWhenMuteIsSupported() throws Exception {
-        invokeHandleConnected(ListEntitiesMediaPlayerResponse.newBuilder().setKey(11).setObjectId("speaker_one")
-                .setName("Speaker One")
+        invokeHandleConnected(ListEntitiesMediaPlayerResponse.newBuilder().setKey(11).setName("Speaker One")
                 .setFeatureFlags(flags(MediaPlayerFeature.VOLUME_SET, MediaPlayerFeature.VOLUME_MUTE)).build());
         thing().setChannels(handler.getDynamicChannels());
 
@@ -1470,8 +1448,8 @@ class ESPHomeHandlerAudioServicesTest {
 
     @Test
     void mapsRepeatCommandToMediaPlayerRepeatRequest() throws Exception {
-        invokeHandleConnected(ListEntitiesMediaPlayerResponse.newBuilder().setKey(11).setObjectId("speaker_one")
-                .setName("Speaker One").setFeatureFlags(flags(MediaPlayerFeature.REPEAT_SET)).build());
+        invokeHandleConnected(ListEntitiesMediaPlayerResponse.newBuilder().setKey(11).setName("Speaker One")
+                .setFeatureFlags(flags(MediaPlayerFeature.REPEAT_SET)).build());
         thing().setChannels(handler.getDynamicChannels());
 
         handler.handleCommand(repeatChannelUID(), new org.openhab.core.library.types.StringType("one"));
@@ -1483,8 +1461,8 @@ class ESPHomeHandlerAudioServicesTest {
 
     @Test
     void mapsMuteCommandToMediaPlayerMuteRequest() throws Exception {
-        invokeHandleConnected(ListEntitiesMediaPlayerResponse.newBuilder().setKey(11).setObjectId("speaker_one")
-                .setName("Speaker One").setFeatureFlags(flags(MediaPlayerFeature.VOLUME_MUTE)).build());
+        invokeHandleConnected(ListEntitiesMediaPlayerResponse.newBuilder().setKey(11).setName("Speaker One")
+                .setFeatureFlags(flags(MediaPlayerFeature.VOLUME_MUTE)).build());
         thing().setChannels(handler.getDynamicChannels());
 
         handler.handleCommand(muteChannelUID(), OnOffType.ON);
@@ -1495,9 +1473,8 @@ class ESPHomeHandlerAudioServicesTest {
 
     @Test
     void mapsPowerCommandToMediaPlayerPowerRequest() throws Exception {
-        invokeHandleConnected(ListEntitiesMediaPlayerResponse.newBuilder().setKey(11).setObjectId("speaker_one")
-                .setName("Speaker One").setFeatureFlags(flags(MediaPlayerFeature.TURN_ON, MediaPlayerFeature.TURN_OFF))
-                .build());
+        invokeHandleConnected(ListEntitiesMediaPlayerResponse.newBuilder().setKey(11).setName("Speaker One")
+                .setFeatureFlags(flags(MediaPlayerFeature.TURN_ON, MediaPlayerFeature.TURN_OFF)).build());
         thing().setChannels(handler.getDynamicChannels());
 
         handler.handleCommand(powerChannelUID(), OnOffType.OFF);
@@ -1508,8 +1485,8 @@ class ESPHomeHandlerAudioServicesTest {
 
     @Test
     void registersPowerChannelWhenOnlyOnePowerCommandIsSupported() throws Exception {
-        invokeHandleConnected(ListEntitiesMediaPlayerResponse.newBuilder().setKey(11).setObjectId("speaker_one")
-                .setName("Speaker One").setFeatureFlags(flags(MediaPlayerFeature.TURN_ON)).build());
+        invokeHandleConnected(ListEntitiesMediaPlayerResponse.newBuilder().setKey(11).setName("Speaker One")
+                .setFeatureFlags(flags(MediaPlayerFeature.TURN_ON)).build());
         thing().setChannels(handler.getDynamicChannels());
 
         assertEquals(powerChannelUID(),
@@ -1525,8 +1502,8 @@ class ESPHomeHandlerAudioServicesTest {
 
     @Test
     void mapsClearPlaylistCommandToMediaPlayerClearPlaylistRequest() throws Exception {
-        invokeHandleConnected(ListEntitiesMediaPlayerResponse.newBuilder().setKey(11).setObjectId("speaker_one")
-                .setName("Speaker One").setFeatureFlags(flags(MediaPlayerFeature.CLEAR_PLAYLIST)).build());
+        invokeHandleConnected(ListEntitiesMediaPlayerResponse.newBuilder().setKey(11).setName("Speaker One")
+                .setFeatureFlags(flags(MediaPlayerFeature.CLEAR_PLAYLIST)).build());
         thing().setChannels(handler.getDynamicChannels());
 
         handler.handleCommand(clearPlaylistChannelUID(), new org.openhab.core.library.types.StringType("PRESS"));
@@ -1537,8 +1514,7 @@ class ESPHomeHandlerAudioServicesTest {
 
     @Test
     void updatesVolumeAndMuteChannelsFromMediaPlayerState() throws Exception {
-        invokeHandleConnected(ListEntitiesMediaPlayerResponse.newBuilder().setKey(11).setObjectId("speaker_one")
-                .setName("Speaker One")
+        invokeHandleConnected(ListEntitiesMediaPlayerResponse.newBuilder().setKey(11).setName("Speaker One")
                 .setFeatureFlags(flags(MediaPlayerFeature.VOLUME_SET, MediaPlayerFeature.VOLUME_MUTE,
                         MediaPlayerFeature.REPEAT_SET, MediaPlayerFeature.TURN_ON, MediaPlayerFeature.TURN_OFF))
                 .build());
@@ -1555,8 +1531,8 @@ class ESPHomeHandlerAudioServicesTest {
 
     @Test
     void onlyRegistersSupportedMediaPlayerChannels() throws Exception {
-        invokeHandleConnected(ListEntitiesMediaPlayerResponse.newBuilder().setKey(11).setObjectId("speaker_one")
-                .setName("Speaker One").setFeatureFlags(flags(MediaPlayerFeature.STOP)).build());
+        invokeHandleConnected(ListEntitiesMediaPlayerResponse.newBuilder().setKey(11).setName("Speaker One")
+                .setFeatureFlags(flags(MediaPlayerFeature.STOP)).build());
 
         assertEquals(1, handler.getDynamicChannels().stream().filter(c -> c.getUID().getId().startsWith("speaker_one"))
                 .filter(c -> !c.getUID().getId().equals("speaker_one")).count());
@@ -1572,8 +1548,7 @@ class ESPHomeHandlerAudioServicesTest {
         when(bundleContext.registerService(eq(AudioSink.class), sinkCaptor.capture(), any(Dictionary.class)))
                 .thenReturn(audioSinkRegistration);
 
-        invokeHandleConnected(ListEntitiesMediaPlayerResponse.newBuilder().setKey(11).setObjectId("speaker_one")
-                .setName("Speaker One")
+        invokeHandleConnected(ListEntitiesMediaPlayerResponse.newBuilder().setKey(11).setName("Speaker One")
                 .addSupportedFormats(MediaPlayerSupportedFormat.newBuilder().setFormat("MP3").build()).build());
         invokeHandleConnected(ListEntitiesDoneResponse.getDefaultInstance());
 
@@ -1605,8 +1580,7 @@ class ESPHomeHandlerAudioServicesTest {
         when(bundleContext.registerService(eq(AudioSink.class), sinkCaptor.capture(), any(Dictionary.class)))
                 .thenReturn(audioSinkRegistration);
 
-        invokeHandleConnected(ListEntitiesMediaPlayerResponse.newBuilder().setKey(11).setObjectId("speaker_one")
-                .setName("Speaker One")
+        invokeHandleConnected(ListEntitiesMediaPlayerResponse.newBuilder().setKey(11).setName("Speaker One")
                 .addSupportedFormats(MediaPlayerSupportedFormat.newBuilder().setFormat("MP3").build()).build());
         invokeHandleConnected(ListEntitiesDoneResponse.getDefaultInstance());
 
@@ -1624,8 +1598,7 @@ class ESPHomeHandlerAudioServicesTest {
         // initialize() subscribes the handler, but connecting is not part of this test
         bindingConfiguration.addListener(handler);
 
-        invokeHandleConnected(ListEntitiesMediaPlayerResponse.newBuilder().setKey(11).setObjectId("speaker_one")
-                .setName("Speaker One")
+        invokeHandleConnected(ListEntitiesMediaPlayerResponse.newBuilder().setKey(11).setName("Speaker One")
                 .addSupportedFormats(MediaPlayerSupportedFormat.newBuilder().setFormat("MP3").build()).build());
         invokeHandleConnected(ListEntitiesDoneResponse.getDefaultInstance());
         verify(bundleContext, never()).registerService(eq(AudioSink.class), any(AudioSink.class),
@@ -1645,8 +1618,7 @@ class ESPHomeHandlerAudioServicesTest {
 
         bindingConfiguration.update(Map.of("audioBaseUrl", "https://proxy.example.com"));
 
-        invokeHandleConnected(ListEntitiesMediaPlayerResponse.newBuilder().setKey(11).setObjectId("speaker_one")
-                .setName("Speaker One")
+        invokeHandleConnected(ListEntitiesMediaPlayerResponse.newBuilder().setKey(11).setName("Speaker One")
                 .addSupportedFormats(MediaPlayerSupportedFormat.newBuilder().setFormat("MP3").build()).build());
         invokeHandleConnected(ListEntitiesDoneResponse.getDefaultInstance());
 
@@ -1663,8 +1635,7 @@ class ESPHomeHandlerAudioServicesTest {
         when(bundleContext.registerService(eq(AudioSink.class), sinkCaptor.capture(), any(Dictionary.class)))
                 .thenReturn(audioSinkRegistration);
 
-        invokeHandleConnected(ListEntitiesMediaPlayerResponse.newBuilder().setKey(11).setObjectId("speaker_one")
-                .setName("Speaker One")
+        invokeHandleConnected(ListEntitiesMediaPlayerResponse.newBuilder().setKey(11).setName("Speaker One")
                 .addSupportedFormats(MediaPlayerSupportedFormat.newBuilder().setFormat("MP3").build()).build());
         invokeHandleConnected(ListEntitiesDoneResponse.getDefaultInstance());
 

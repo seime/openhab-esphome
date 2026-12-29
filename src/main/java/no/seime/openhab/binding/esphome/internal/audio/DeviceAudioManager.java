@@ -46,7 +46,6 @@ import io.esphome.api.MediaPlayerStateResponse;
 import io.esphome.api.VoiceAssistantAudio;
 import io.esphome.api.VoiceAssistantRequest;
 import no.seime.openhab.binding.esphome.internal.BindingConfiguration;
-import no.seime.openhab.binding.esphome.internal.EntityIds;
 import no.seime.openhab.binding.esphome.internal.handler.ESPHomeHandler;
 import no.seime.openhab.binding.esphome.internal.handler.ExponentialBackoff;
 
@@ -361,7 +360,7 @@ public class DeviceAudioManager {
     private @Nullable ESPHomeAudioSink voiceDialogSink() {
         return mediaPlayers.values().stream()
                 .sorted(Comparator.comparing((ListEntitiesMediaPlayerResponse p) -> !supportsAnnouncements(p))
-                        .thenComparing(EntityIds::ofMediaPlayer))
+                        .thenComparing(ListEntitiesMediaPlayerResponse::getName))
                 .map(p -> audioSinks.get(p.getKey())).filter(Objects::nonNull).findFirst().orElse(null);
     }
 
