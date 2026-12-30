@@ -176,6 +176,7 @@
         <configuration>
           <bnd><![CDATA[${oh.bndDefaults}
 -snapshot: ${tstamp;yyyyMMddHHmm;UTC}
+-removeheaders: Private-Package
 -contract: !JavaServlet,*]]></bnd>
         </configuration>
       </plugin>
